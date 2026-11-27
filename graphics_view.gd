@@ -766,10 +766,12 @@ func _teams_spec() -> Dictionary:
 			var parts := Elo.pretty(str(d["name"])).split(" ", false)
 			return parts[parts.size() - 1] if parts.size() > 0 else str(d["name"])))
 		rows.append({"name": str(tn), "members": " · ".join(members), "members_short": " · ".join(short), "points": e["points"], "wins": e["wins"], "pod": e["pod"], "dropped": e["dropped"],
-			"p2": e.get("p2", 0), "p3": e.get("p3", 0), "poles": e.get("poles", 0)})
-	rows.sort_custom(func(a, b): return Reports.standing_ahead(a, b))
+			"p2": e.get("p2", 0), "p3": e.get("p3", 0), "poles": e.get("poles", 0), "places": e.get("places", {}),
+			"dnfs": e.get("dnfs", 0), "races": e.get("races", 0)})
+	var rs: Dictionary = ch.get("rules", LeagueRules.for_season(season, ""))
+	rows.sort_custom(func(a, b): return Reports.standing_ahead(a, b, rs["tie"]))
 	var rounds := int(ch.get("rounds", 0))
-	var drops := LeagueSettings.drops_for(rounds)
+	var drops := LeagueRules.drops_for(rs, rounds)
 	var note := "After %d round%s · both drivers' points, each after their dropped round%s" % [rounds, "" if rounds == 1 else "s", "" if drops <= 1 else "s"] if drops > 0 else "After %d round%s · both drivers' points" % [rounds, "" if rounds == 1 else "s"]
 	var sp := {"kind": "standings", "team_mode": true, "title": "%s team standings" % LeagueSettings.label(key), "subtitle": season,
 		"rows": rows, "rounds_note": note, "empty": rows.is_empty(), "show_dropped": drops > 0}
@@ -1289,7 +1291,7 @@ func _season_spec(teams := false) -> Dictionary:
 # even scoring nothing more (a dropped result comes back when a worse one replaces it), which the
 # plain standings do not show. Only when the two nets differ (else there is no story).
 func _drop_line(sc: Dictionary) -> String:
-	var drops := LeagueSettings.drops_for(int(sc["total"]))
+	var drops := LeagueRules.drops_for(sc.get("rules", LeagueRules.for_series("", 0)), int(sc["total"]))
 	if drops <= 0 or int(sc["left"]) == 0:
 		return ""
 	var top: Array = (sc["rows"] as Array).filter(func(r): return bool(r["alive"]) and float(r.get("title", 0.0)) >= 0.05)
@@ -1390,16 +1392,18 @@ func _standings_spec() -> Dictionary:
 	for d in ch.get("drivers", {}):
 		var e: Dictionary = ch["drivers"][d]
 		rows.append({"name": d, "points": e["points"], "wins": e["wins"], "pod": e["pod"], "dropped": e.get("dropped", 0),
-			"p2": e.get("p2", 0), "p3": e.get("p3", 0), "poles": e.get("poles", 0), "ballast": int(e.get("ballast", -1))})
-	rows.sort_custom(func(a, b): return Reports.standing_ahead(a, b))
-	var drops := LeagueSettings.drops_for(int(ch.get("rounds", 0)))
+			"p2": e.get("p2", 0), "p3": e.get("p3", 0), "poles": e.get("poles", 0), "places": e.get("places", {}),
+			"dnfs": e.get("dnfs", 0), "races": e.get("races", 0), "by_round": e.get("by_round", []), "ballast": int(e.get("ballast", -1))})
+	var rs: Dictionary = ch.get("rules", LeagueRules.for_season(season, str(ch.get("series", ""))))
+	rows.sort_custom(func(a, b): return Reports.standing_ahead(a, b, rs["tie"]))
+	var drops := LeagueRules.drops_for(rs, int(ch.get("rounds", 0)))
 	var note := "After %d round%s" % [int(ch.get("rounds", 0)), "" if int(ch.get("rounds", 0)) == 1 else "s"]
 	if drops > 0:
 		note += " · worst %d result%s dropped" % [drops, "" if drops == 1 else "s"]
 	var code := LeagueSettings.series_code(str(ch.get("series", "")))   # "Sprint" -> "sc"
 	# success ballast for the next race: while the season still has races to run, in classes that carry it
-	var show_ballast := not SuccessBallast.table_for(str(ch.get("cls", ""))).is_empty() \
-		and (code == "" or int(ch.get("rounds", 0)) < LeagueSettings.season_rounds(code))
+	var show_ballast := not LeagueRules.ballast_class(rs, str(ch.get("cls", ""))).is_empty() \
+		and (code == "" or int(ch.get("rounds", 0)) < int(rs["rounds"]))
 	var sp := {"kind": "standings", "title": "%s standings" % LeagueSettings.label(key), "subtitle": season, "rows": rows,
 		"rounds_note": note, "empty": rows.is_empty(), "show_dropped": drops > 0, "show_ballast": show_ballast}
 	_page_spec(sp, rows.size(), note)
@@ -1697,7 +1701,7 @@ func _next_round_folder(code: String, course := "") -> String:
 		for c in LeagueSettings.calendar_for(code, n):
 			if str(c.get("course", "")) == course and int(c["round"]) > done:
 				return AppPaths.round_folder(season, int(c["round"]))
-	if code != "" and n > 0 and done >= LeagueSettings.season_rounds(code):
+	if code != "" and n > 0 and done >= LeagueSettings.season_rounds(code, n):
 		return AppPaths.round_folder("Season %d" % (n + 1), 1)
 	return AppPaths.round_folder(season, done + 1)
 
@@ -1737,7 +1741,7 @@ func _save_target() -> Array:
 				"season_recap": "%s_%s_season_recap" % [sname, cls],
 				"story": "%s_%s_season_story" % [_slug(Elo.pretty(_story_driver())), cls]}[kind]
 			if kind == "season" or kind == "team_season":   # about what comes next: the next round's folder
-				var total := LeagueSettings.season_rounds(code)
+				var total := LeagueSettings.season_rounds(code, LeagueRules.season_number(season))
 				var done := int(ch.get("rounds", 0))
 				next_dir = AppPaths.round_folder(season, done + 1 if done < total else done)
 		"forecast":

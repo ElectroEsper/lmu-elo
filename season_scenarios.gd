@@ -17,17 +17,47 @@ const MAX_WATCH := 3
 const UNKNOWN_TRACK := "(track to be confirmed)"
 
 
+# The rule set of the championship being worked out (Settings > Rules): its points, dropped rounds
+# and countback. Set by build() and by every entry point that takes a built scenario.
+static var _rs := {}
+static var _rs_rev := -1   # settings revision _rs was looked up under
+
+
+static func _use(rules: Variant) -> void:
+	if rules is Dictionary and not (rules as Dictionary).is_empty():
+		_rs = rules
+		_rs_rev = LeagueSettings.revision
+	elif _rs.is_empty() or _rs_rev != LeagueSettings.revision:   # none yet, or the settings changed
+		_rs = LeagueRules.for_series(str(_rs.get("series", "")), int(_rs.get("from", 0)))
+		_rs_rev = LeagueSettings.revision
+
+
+# Points for a class place under the rule set (finish points only).
+static func _table(cls: String) -> Array:
+	return LeagueRules._for_class(_rs["class_points"], cls, _rs["points"])
+
+
+# Most a driver can score in any of the rounds still to come (best finish, every bonus, the round's
+# multiplier): what "can still reach" and clinching assume, so a title is never called too early.
+static func _round_max(cls: String, done: int, total: int) -> int:
+	var best := 0
+	for r in range(done + 1, total + 1):
+		best = maxi(best, LeagueRules.max_round_points(_rs, cls, r))
+	return best
+
+
 static func build(season: String, key: String) -> Dictionary:
 	var ch: Dictionary = Reports.season_points(season).get(key, {})
 	if ch.is_empty():
 		return {}
+	_use(ch.get("rules"))
 	var code := _series_code(str(ch.get("series", "")))
 	var season_n := int(season.trim_prefix("Season "))
 	var done := int(ch["rounds"])
-	var total := maxi(LeagueSettings.season_rounds(code), done)
+	var total := maxi(int(_rs["rounds"]), done)
 	var left := total - done
-	var pts_table: Array = LeagueSettings.points()
-	var p1 := int(pts_table[0]) if not pts_table.is_empty() else 0
+	var pts_table: Array = _table(str(ch["cls"]))
+	var p1 := _round_max(str(ch["cls"]), done, total) if left > 0 else (int(pts_table[0]) if not pts_table.is_empty() else 0)
 	# rounds still to come, from the calendar (a round not in it: track unknown, dry)
 	var cal := {}
 	for c in LeagueSettings.calendar_for(code, season_n):
@@ -43,10 +73,11 @@ static func build(season: String, key: String) -> Dictionary:
 		var pts := (e["by_round"] as Array).map(func(x): return int(x["pts"]))
 		rows.append({"name": d, "points": int(e["points"]), "wins": int(e["wins"]), "pod": int(e["pod"]),
 			"p2": int(e.get("p2", 0)), "p3": int(e.get("p3", 0)), "poles": int(e.get("poles", 0)),
+			"places": e.get("places", {}), "dnfs": int(e.get("dnfs", 0)),
 			"races": int(e["races"]), "by_round": e["by_round"],
 			"max": final_score(pts + _filled(left, p1), total),
 			"min": final_score(pts + _filled(left, 0), total)})
-	rows.sort_custom(func(a, b): return Reports.standing_ahead(a, b))
+	rows.sort_custom(func(a, b): return Reports.standing_ahead(a, b, _rs["tie"]))
 	# still in the fight: can reach the best of everyone else's worst case
 	for r in rows:
 		var bar := 0
@@ -55,20 +86,21 @@ static func build(season: String, key: String) -> Dictionary:
 				bar = maxi(bar, int(o["min"]))
 		r["alive"] = (left > 0 and int(r["max"]) >= bar) or (left == 0 and r == rows[0])
 	var out := {"season": season, "key": key, "series": code, "cls": ch["cls"], "done": done, "total": total,
-		"left": left, "rounds_left": rounds_left, "rows": rows}
+		"left": left, "rounds_left": rounds_left, "rows": rows, "rules": _rs, "p1": p1}
 	if left > 0 and rows.size() >= 2:
-		out["clinch"] = clinch_next(rows, left, total, pts_table)
+		out["clinch"] = clinch_next(rows, left, total, pts_table, p1)
 	out["watch"] = watch_items(rows, season, str(ch["cls"]))
 	return out
 
 
-# Season score: every round's points, the worst ones dropped as the settings say for `total` rounds.
+# Season score: every round's points, the worst ones dropped as the rule set says for `total` rounds.
 static func final_score(pts: Array, total: int) -> int:
 	var p := pts.duplicate()
 	while p.size() < total:
 		p.append(0)
 	p.sort()
-	var drops := LeagueSettings.drops_for(total)
+	_use(null)
+	var drops := LeagueRules.drops_for(_rs, total)
 	var s := 0
 	for i in p.size():
 		if i >= drops:
@@ -86,9 +118,10 @@ static func _filled(n: int, v: int) -> Array:
 # What the leader needs at the next round to be champion whatever happens after: the lowest
 # place that still does it, even if the closest rival wins every round left (and wins the next
 # one too when the leader does not). {} when the title cannot be settled at the next round.
-static func clinch_next(rows: Array, left: int, total: int, pts_table: Array) -> Dictionary:
+static func clinch_next(rows: Array, left: int, total: int, pts_table: Array, p1_max := 0) -> Dictionary:
 	var lead: Dictionary = rows[0]
-	var p1 := int(pts_table[0])
+	var p1 := maxi(int(pts_table[0]), p1_max)   # a rival's best round, bonuses and multipliers included
+	var bonus_max := p1 - int(pts_table[0])
 	var lead_pts := (lead["by_round"] as Array).map(func(x): return int(x["pts"]))
 	var best_place := 0
 	for place in range(1, pts_table.size() + 1):
@@ -99,7 +132,7 @@ static func clinch_next(rows: Array, left: int, total: int, pts_table: Array) ->
 				continue
 			var theirs_next := p1   # the rival wins the next round, or is 2nd when the leader wins it
 			if place == 1:
-				theirs_next = int(pts_table[1]) if pts_table.size() > 1 else 0
+				theirs_next = (int(pts_table[1]) if pts_table.size() > 1 else 0) + bonus_max
 			var o_pts := (o["by_round"] as Array).map(func(x): return int(x["pts"]))
 			# level on points: more wins takes it (as the standings and the "What it takes" page)
 			var mine_w := int(lead["wins"]) + (1 if place == 1 else 0)
@@ -150,7 +183,8 @@ static func title_chances(sc: Dictionary) -> void:
 	var attend := []
 	for r in drows:
 		attend.append(clampf(float(r["races"]) / maxf(float(dsc["done"]), 1.0), 0.05, 1.0))
-	var pts_table: Array = LeagueSettings.points()
+	_use(dsc.get("rules"))
+	var pts_table: Array = _table(str(dsc.get("cls", "")))
 	var round_orders := await _round_orders(dsc)
 	var rng := RandomNumberGenerator.new()
 	rng.randomize()
@@ -250,7 +284,7 @@ static func build_teams(season: String, key: String) -> Dictionary:
 		return {}
 	var left := int(dsc["left"])
 	var total := int(dsc["total"])
-	var pts_table: Array = LeagueSettings.points()
+	var pts_table: Array = _table(str(dsc.get("cls", "")))
 	var pt := func(place: int) -> int: return int(pts_table[place - 1]) if place <= pts_table.size() else 0
 	var idx := {}
 	for i in (dsc["rows"] as Array).size():
@@ -272,7 +306,7 @@ static func build_teams(season: String, key: String) -> Dictionary:
 			"p2": int(e.get("p2", 0)), "p3": int(e.get("p3", 0)), "poles": int(e.get("poles", 0)),
 			"max": _pair_score(pts, [pt.call(1), pt.call(2)], left, total),
 			"min": _pair_score(pts, [0, 0], left, total)})
-	rows.sort_custom(func(a, b): return Reports.standing_ahead(a, b))
+	rows.sort_custom(func(a, b): return Reports.standing_ahead(a, b, _rs["tie"]))
 	for r in rows:
 		var bar := 0
 		for o in rows:
@@ -347,7 +381,8 @@ static func requirements(sc: Dictionary) -> Array:
 	var rows: Array = sc["rows"]
 	var left := int(sc["left"])
 	var total := int(sc["total"])
-	var pts_table: Array = LeagueSettings.points()
+	_use(sc.get("rules"))
+	var pts_table: Array = _table(str(sc.get("cls", "")))
 	var pt := func(place: int) -> int: return int(pts_table[place - 1]) if place >= 1 and place <= pts_table.size() else 0
 	var p1: int = pt.call(1)
 	var p2: int = pt.call(2)

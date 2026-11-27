@@ -187,6 +187,32 @@ func _ready() -> void:
 # before = "" uses all data plus current Elo as a fallback (live forecast);
 # before = a date replays history without peeking (backtest, no Elo).
 # course: the track being forecast (for the track-history and tendency terms; "" = none).
+# A driver with little history in a class: their pace in another class as the starting point their
+# few races here are pulled towards (instead of the class average), at XCLASS_PACE of it. Used when
+# there is no Elo prior for the class (the backtest; a driver new to the class), which since 1.1.9
+# is seeded the same way (Elo._entry). Measured (1.1.9): pace in one class vs the first races in
+# another, slope 0.44 (47 cases); backtest on 96 races, predicted quali Brier 0.2276 -> 0.2265 and
+# winner log-loss 1.578 -> 1.547, real grid 0.2095 -> 0.2094 and 1.241 -> 1.228.
+const XCLASS_PACE := 0.45
+const XCLASS_MAX_RACES := 8   # races in the class below which the other class still informs
+const XCLASS_MIN_OTHER := 3   # races needed in the other class
+
+
+# Race pace (% vs class median, without success ballast, shrunk) in the other class where the
+# driver has the most races (at least XCLASS_MIN_OTHER); NAN when none.
+func cross_class_pace(nm: String, cls: String, before := "") -> float:
+	var best_n := 0
+	var best_p := NAN
+	for c2 in Profiles.classes():
+		if c2 == cls:
+			continue
+		var s2 = Profiles.raw_stats(nm, c2, before)
+		if int(s2["n_r"]) >= XCLASS_MIN_OTHER and int(s2["n_r"]) > best_n:
+			best_n = int(s2["n_r"])
+			best_p = Profiles.shrunk(s2["pace"], s2["n_r"], Profiles.k_speed, 0.0)
+	return best_p
+
+
 func driver_inputs(names: Array, cls: String, before := "", course := "") -> Array:
 	var cm = Profiles.class_means(cls, before)
 	var sd = Profiles.trait_sd(cls, before)
@@ -212,6 +238,12 @@ func driver_inputs(names: Array, cls: String, before := "", course := "") -> Arr
 				has_elo = true
 			if Elo.ratings.has(kq) and Elo.ratings[kq]["d"] > 0:
 				prior_q = ELO_TO_PACE * (float(Elo.ratings[kq]["r"]) - Elo.START)
+		if not has_elo and s["n_r"] < XCLASS_MAX_RACES:
+			var xp := cross_class_pace(nm, cls, before)
+			if not is_nan(xp):
+				prior_r = XCLASS_PACE * xp
+				if s["n_q"] < XCLASS_MAX_RACES:
+					prior_q = prior_r
 		out.append({
 			"name": nm,
 			"wet": float(WetWeather.of(nm, cls).get("effect", 0.0)),   # % lap time in the wet, < 0 = quicker
@@ -830,6 +862,8 @@ func simulate(inputs: Array, track: Dictionary, mode: int, sims: int, prm: Dicti
 		else:
 			for i in m:
 				qs[i] = qbase[i] + (float(inputs[i].get("wet", 0.0)) if q_wet else 0.0) + rng.randfn(0.0, P["sq"])
+				if inputs[i].get("quali_ban", false):
+					qs[i] += 1000.0   # licence points: a qualifying ban starts from the back
 			qidx.sort_custom(by_quali)
 			for k in m:
 				gpos[qidx[k]] = k + 1
@@ -990,6 +1024,19 @@ func forecast(names: Array, cls: String, mode: int, course := "", minutes := 0, 
 	for d in inputs:
 		d["ballast"] = float(kg.get(d["name"], 0))
 		n_kg += 1 if float(d["ballast"]) > 0.0 else 0
+	# licence points: a qualifying ban starts from the back (only when the grid is predicted)
+	var qbans := PackedStringArray()
+	if Licence.on():
+		for d in inputs:
+			for b in Licence.pending(str(d["name"]), str(ctx.get("series", series))):
+				if b["action"] == "quali_ban":
+					d["quali_ban"] = true
+					qbans.append(Elo.pretty(str(d["name"])))
+				elif b["action"] == "race_ban":
+					notes.append("%s has a %s (licence points) for this race." % [Elo.pretty(str(d["name"])), str(b["name"]).to_lower()])
+	if not qbans.is_empty():
+		notes.append("%s: %s (licence points), %s." % [", ".join(qbans), "qualifying ban" if qbans.size() == 1 else "qualifying bans",
+			"put at the back of the grid" if mode != Mode.ACTUAL_GRID else "the grid as typed is used"])
 	if n_kg > 0:
 		if float(params.get("ballast", 0.0)) > 0.0:
 			notes.append("Success ballast: %d driver%s carry some; 10 kg costs about %s s per 100 s of lap." % [
@@ -1339,6 +1386,21 @@ func save_forecast(res: Dictionary, cls: String, series: String, mode: int, made
 	f.store_string(JSON.stringify(data))
 	f.close()
 	return path
+
+
+# Saved forecasts still waiting for their race (no result imported yet, made within MATCH_DAYS)
+# for the same class, series, track and kind (after quali / before quali / race only) as a new one:
+# the ones a new save for the same race replaces. course "" matches any track.
+func pending_forecasts(cls: String, series: String, course: String, mode: int) -> Array:
+	var now := int(Time.get_unix_time_from_system())
+	return list_forecasts().filter(func(fc):
+		return str(fc["class"]) == cls and str(fc.get("series", "")) == series and int(fc.get("mode", 0)) == mode \
+			and (course == "" or str(fc.get("course", "")) in ["", course]) \
+			and int(fc["made_at"]) > now - MATCH_DAYS * 86400 and forecast_result(fc).is_empty())
+
+
+func delete_forecast(fc: Dictionary) -> void:
+	DirAccess.remove_absolute("%s/%s" % [FORECAST_DIR, str(fc["file"])])
 
 
 func list_forecasts() -> Array:

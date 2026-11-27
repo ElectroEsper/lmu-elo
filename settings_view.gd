@@ -1,7 +1,8 @@
 class_name SettingsView
 extends VBoxContainer
-## The Settings screen: league settings kept in league_settings.json (league_settings.gd), in four
-## tabs (Championship, Ranks & grades, Look, Import). Nothing is saved until "Save settings" is
+## The Settings screen: league settings kept in league_settings.json (league_settings.gd), in six
+## tabs (Rules, Penalties & licence, Season, Ranks & grades, Look, Import). Rules is the
+## championship rule sets (rules_view.gd); Penalties & licence is penalty_rules_view.gd. Nothing is saved until "Save settings" is
 ## pressed; that button stays below the tabs, whichever tab is open.
 
 signal notice(text: String)
@@ -11,28 +12,23 @@ var box := VBoxContainer.new()   # the tab the next card goes in (see _card)
 var tabs := TabContainer.new()
 var tab_boxes := {}              # tab name -> its VBoxContainer
 # which tab each card is on
-const TAB_OF := {"STANDINGS": "Championship", "SEASON CALENDAR": "Championship", "RACE RULES": "Championship",
-	"SERIES": "Championship", "TEAMS": "Championship", "SUCCESS BALLAST": "Championship",
+const TAB_OF := {"SEASON CALENDAR": "Season", "SERIES": "Season", "TEAMS": "Season",
 	"DRIVER RANKS": "Ranks & grades", "DRIVER GRADES": "Ranks & grades",
 	"GRAPHICS": "Look", "CLASS NAMES": "Look", "TELEMETRY FILE NAMES": "Import"}
-const TAB_ORDER := ["Championship", "Ranks & grades", "Look", "Import"]
+const TAB_ORDER := ["Rules", "Penalties & licence", "Season", "Ranks & grades", "Look", "Import"]
+var rules_view := RulesView.new()   # the Rules tab
+var pen_view := PenaltyRulesView.new()   # the Penalties & licence tab
 var rank_rows := VBoxContainer.new()
 var unranked_edit := LineEdit.new()
 var basis_pick := OptionButton.new()
 var settle_spin := SpinBox.new()
 var buffer_spin := SpinBox.new()
 var idle_spin := SpinBox.new()
-var points_edit := LineEdit.new()
 var grade_spin := SpinBox.new()
-var drop_spin := SpinBox.new()
-var drop_after_spin := SpinBox.new()
-var ballast_rows := VBoxContainer.new()   # one row per class: name, kg for P1, P2, ...
-var ballast_note := Label.new()
+var seed_spin := SpinBox.new()
 var class_rows := GridContainer.new()   # game class name -> name shown on screen
-var rule_rows := VBoxContainer.new()     # race rules: one row per series and starting season
 var series_rows := VBoxContainer.new()   # series: code in the file name -> name shown
 var team_rows := VBoxContainer.new()     # team championships: one row per team
-var rounds_box := HBoxContainer.new()    # rounds per season, one spin per series
 var cal_rows := VBoxContainer.new()      # season calendar: rounds still to come
 var brand_name := LineEdit.new()
 var brand_color := ColorPickerButton.new()
@@ -55,6 +51,15 @@ func _ready() -> void:
 	tabs.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	add_child(tabs)
 	for t in TAB_ORDER:
+		if t == "Rules":   # its own list and scrolling editor
+			rules_view.name = t
+			rules_view.notice.connect(func(tx): notice.emit(tx))
+			tabs.add_child(rules_view)
+			continue
+		if t == "Penalties & licence":
+			pen_view.name = t
+			tabs.add_child(pen_view)
+			continue
 		var sc := ScrollContainer.new()
 		sc.name = t
 		sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
@@ -98,44 +103,14 @@ func _ready() -> void:
 	idle_spin.step = 1
 	_form_row(form, "Days without a race before \"inactive\"", idle_spin,
 		"A driver who has not raced in a class for this many days (counted back from the league's latest event) keeps their rank but is shown as inactive. 0 = never.")
+	seed_spin.max_value = 100
+	seed_spin.step = 5
+	seed_spin.suffix = "%"
+	_form_row(form, "New class: start from", seed_spin,
+		"A driver's first rating in a class starts from this share of their rating's distance from 1500 in the class they raced most: at 50%, 1800 in GT3 starts LMP3 at 1650. 0 = from 1500. Applies to new ratings; Data > Recompute all applies it to past ones.")
 	preview.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	preview.theme_type_variation = "Muted"
 	ranks.add_child(preview)
-
-	# standings
-	var st := _card("STANDINGS")
-	var st_form := GridContainer.new()
-	st_form.columns = 2
-	st.add_child(st_form)
-	points_edit.custom_minimum_size = Vector2(320, 0)
-	var pts_row := HBoxContainer.new()
-	pts_row.add_child(points_edit)
-	pts_row.add_child(_btn("League scale", func():
-		points_edit.text = ", ".join(PackedStringArray(LeagueSettings.DEFAULTS["points"].map(func(p): return str(p))))))
-	_form_row(st_form, "Points for P1, P2, P3...", pts_row, "Separated by commas. Places after the last number score nothing. League scale: 50, 47, 44, 41, 38, 35, then one less per place down to 1.")
-	drop_spin.max_value = 10
-	_form_row(st_form, "Dropped rounds per season", drop_spin, "Each driver's worst rounds of a season championship are not counted. A missed round counts as 0, so it is dropped first. Each series (Sprint, Enduro...) is its own championship.")
-	drop_after_spin.min_value = 0
-	drop_after_spin.max_value = 20
-	_form_row(st_form, "Drops apply after round", drop_after_spin, "No round is dropped until this many rounds of the season are done (2 = the first drop shows in the standings after round 3).")
-
-	# success ballast
-	var sb := _card("SUCCESS BALLAST")
-	sb.add_child(_note("Kg added or taken off for a class finish of P1, P2, P3...; the last number is for that place or lower, and for a DNF. A disqualification, a no-start or a missed race changes nothing. Ballast never goes below 0 or above the class's most, starts at 0 each season, and is kept per series (it follows a driver who changes class). Shown in the standings and used by the forecast."))
-	var bhead := HBoxContainer.new()
-	for hd in [["Class", 150], ["Kg for P1, P2, P3...", 320], ["Most kg", 120]]:
-		var hl := _label(hd[0])
-		hl.theme_type_variation = "TableHeader"
-		hl.custom_minimum_size = Vector2(hd[1], 0)
-		bhead.add_child(hl)
-	sb.add_child(bhead)
-	sb.add_child(ballast_rows)
-	var add_b := _btn("Add class", func(): _add_ballast_row("", [], 0))
-	add_b.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
-	sb.add_child(add_b)
-	ballast_note.theme_type_variation = "Muted"
-	ballast_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	sb.add_child(ballast_note)
 
 	# series names
 	var se := _card("SERIES")
@@ -154,7 +129,7 @@ func _ready() -> void:
 
 	# teams
 	var tc := _card("TEAMS")
-	tc.add_child(_note("Team championships: one per series and class. A team scores the sum of its two drivers' championship points, each after their own dropped rounds. Line-ups are fixed for the season. The driver lists show who raced in that season, series and class."))
+	tc.add_child(_note("Team championships: one per series and class. A team scores the sum of its drivers' championship points, each after their own dropped rounds, or the best N drivers each round if the series' rules say so (Rules tab > Teams). Line-ups are fixed for the season. The driver lists show who raced in that season, series and class."))
 	var thead := HBoxContainer.new()
 	for h in [["Season", 80], ["Series", 150], ["Class", 110], ["Team name", 220], ["Driver 1", 210], ["Driver 2", 210]]:
 		var l := _label(h[0])
@@ -174,25 +149,9 @@ func _ready() -> void:
 	add_team.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	tc.add_child(add_team)
 
-	# race rules
-	var rr := _card("RACE RULES")
-	rr.add_child(_note("The fuel / energy and tyre wear multipliers each series runs with, whether routine pit stops are part of its races, and stops the rules make compulsory. A rule applies from its season on, until a later rule for the same series takes over. Past races are scaled back to x1 with the rule they ran under (so the series' fuel and tyre figures compare), and the Predict screen starts from each series' latest rule."))
-	var rhead := HBoxContainer.new()
-	for h in [["Series", 150], ["From season", 110], ["Fuel / energy x", 120], ["Tyre wear x", 110], ["Pit stops", 90], ["Min. stops", 100]]:
-		var l := _label(h[0])
-		l.theme_type_variation = "TableHeader"
-		l.custom_minimum_size = Vector2(h[1], 0)
-		rhead.add_child(l)
-	rr.add_child(rhead)
-	rr.add_child(rule_rows)
-	var add_rule := _btn("Add rule", func(): _add_rule_row({"series": "mc", "from": 1, "fuel": 1.0, "tyre": 1.0, "pits": false, "min_stops": 0}))
-	add_rule.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
-	rr.add_child(add_rule)
-
 	# season: length and the rounds still to come
 	var sc := _card("SEASON CALENDAR")
-	sc.add_child(_note("How many rounds a season of each series has, and the rounds still to come with their track and expected weather. Used by the Season scenarios graphic (points still to play for, title chances)."))
-	sc.add_child(rounds_box)
+	sc.add_child(_note("The rounds still to come with their track and expected weather. Used by the Season scenarios graphic (points still to play for, title chances). The number of rounds in a season is part of each series' rules (Rules tab)."))
 	var chead := HBoxContainer.new()
 	for h in [["Series", 150], ["Season", 80], ["Round", 80], ["Track", 280], ["Weather", 110], ["Rain %", 90]]:
 		var l := _label(h[0])
@@ -323,19 +282,10 @@ func refresh() -> void:
 	settle_spin.value = float(LeagueSettings.get_value("rank_settle_duels"))
 	buffer_spin.value = float(LeagueSettings.get_value("rank_buffer"))
 	idle_spin.value = float(LeagueSettings.get_value("rank_inactive_days"))
-	points_edit.text = ", ".join(PackedStringArray(LeagueSettings.points().map(func(p): return str(p))))
+	seed_spin.value = float(LeagueSettings.get_value("class_seed"))
 	grade_spin.value = float(LeagueSettings.get_value("grade_min_sessions"))
-	drop_spin.value = float(LeagueSettings.get_value("drop_rounds"))
-	drop_after_spin.value = float(LeagueSettings.get_value("drop_after"))
-	for c in ballast_rows.get_children():
-		ballast_rows.remove_child(c)
-		c.queue_free()
-	var tables: Dictionary = LeagueSettings.get_value("ballast")
-	var caps: Dictionary = LeagueSettings.get_value("ballast_caps")
-	for k in tables:
-		_add_ballast_row(str(k), tables[k], int(caps.get(k, 0)))
-	var fit: Dictionary = Predict.ballast_effect()
-	ballast_note.text = "Forecast: %s" % fit["text"]
+	rules_view.load_sets()
+	pen_view.load_settings()
 	for c in class_rows.get_children():
 		class_rows.remove_child(c)
 		c.queue_free()
@@ -392,26 +342,6 @@ func refresh() -> void:
 		cp.set_meta("series", str(code))
 		srow.add_child(cp)
 		series_color_box.add_child(srow)
-	for c in rule_rows.get_children():
-		rule_rows.remove_child(c)
-		c.queue_free()
-	for r in LeagueSettings.get_value("race_rules"):
-		if r is Dictionary:
-			_add_rule_row(r)
-	for c in rounds_box.get_children():
-		rounds_box.remove_child(c)
-		c.queue_free()
-	var round_names: Dictionary = LeagueSettings.get_value("series_names")
-	for code in round_names:
-		var l := _label("%s rounds" % str(round_names[code]))
-		rounds_box.add_child(l)
-		var sb := SpinBox.new()
-		sb.min_value = 1
-		sb.max_value = 30
-		sb.value = LeagueSettings.season_rounds(str(code))
-		sb.set_meta("series", str(code))
-		sb.custom_minimum_size = Vector2(90, 0)
-		rounds_box.add_child(sb)
 	for c in cal_rows.get_children():
 		cal_rows.remove_child(c)
 		c.queue_free()
@@ -497,72 +427,6 @@ func _add_code_row(code: String, course: String) -> void:
 	code_rows.add_child(row)
 
 
-func _add_ballast_row(cls_name: String, kgs: Array, most: int) -> void:
-	var row := HBoxContainer.new()
-	var c := LineEdit.new()
-	c.text = cls_name
-	c.placeholder_text = "Class (GT3)"
-	c.custom_minimum_size = Vector2(150, 0)
-	c.tooltip_text = "The class as the result files name it; \"GT3\" also covers names that contain it."
-	row.add_child(c)
-	var t := LineEdit.new()
-	t.text = ", ".join(PackedStringArray(kgs.map(func(k): return "%+d" % int(k) if int(k) != 0 else "0")))
-	t.placeholder_text = "15, 10, 5, 0, -5, -10, -15"
-	t.custom_minimum_size = Vector2(320, 0)
-	t.tooltip_text = "Kg for P1, P2, P3..., separated by commas; the last one is for that place or lower and for a DNF."
-	row.add_child(t)
-	var cap_spin := SpinBox.new()
-	cap_spin.max_value = 500
-	cap_spin.suffix = "kg"
-	cap_spin.value = most
-	cap_spin.custom_minimum_size = Vector2(120, 0)
-	cap_spin.tooltip_text = "Most a car of this class carries (0 = no cap). OOFS: 45 kg for GT3, 30 kg for Hypercars and LMP3."
-	row.add_child(cap_spin)
-	var del := _btn("Remove", func(): row.queue_free())
-	del.theme_type_variation = "SmallButton"
-	row.add_child(del)
-	ballast_rows.add_child(row)
-
-
-func _add_rule_row(r: Dictionary) -> void:
-	var row := HBoxContainer.new()
-	var series := OptionButton.new()
-	series.custom_minimum_size = Vector2(150, 0)
-	var names: Dictionary = LeagueSettings.get_value("series_names")
-	var codes := names.keys()
-	if not codes.has(str(r.get("series", ""))):
-		codes.append(str(r.get("series", "")))
-	for c in codes:
-		series.add_item("%s (%s)" % [str(names.get(c, str(c).to_upper())), c])
-		series.set_item_metadata(series.item_count - 1, str(c))
-		if str(c) == str(r.get("series", "")):
-			series.select(series.item_count - 1)
-	row.add_child(series)
-	var spins := []
-	for spec in [["from", 1.0, 99.0, 1.0, 110], ["fuel", 0.1, 10.0, 0.1, 120], ["tyre", 0.1, 10.0, 0.1, 110]]:
-		var sb := SpinBox.new()
-		sb.min_value = spec[1]
-		sb.max_value = spec[2]
-		sb.step = spec[3]
-		sb.value = float(r.get(spec[0], spec[1]))
-		sb.custom_minimum_size = Vector2(spec[4], 0)
-		row.add_child(sb)
-	var pits := CheckBox.new()
-	pits.button_pressed = bool(r.get("pits", false))
-	pits.custom_minimum_size = Vector2(90, 0)
-	row.add_child(pits)
-	var mins := SpinBox.new()
-	mins.max_value = 5
-	mins.value = int(r.get("min_stops", 0))
-	mins.custom_minimum_size = Vector2(100, 0)
-	row.add_child(mins)
-	var remove := _btn("Remove", func(): row.queue_free())
-	remove.theme_type_variation = "SmallButton"
-	row.add_child(remove)
-	rule_rows.add_child(row)
-
-
-# ---------- teams ----------
 func _latest_season_n() -> int:
 	var seasons := Elo.seasons()
 	for i in range(seasons.size() - 1, -1, -1):
@@ -797,29 +661,8 @@ func _collect() -> Dictionary:
 	values["rank_settle_duels"] = int(settle_spin.value)
 	values["rank_buffer"] = int(buffer_spin.value)
 	values["rank_inactive_days"] = int(idle_spin.value)
-	var pts := []
-	for part in points_edit.text.split(",", false):
-		if part.strip_edges().is_valid_int():
-			pts.append(int(part.strip_edges()))
-	values["points"] = pts
 	values["grade_min_sessions"] = int(grade_spin.value)
-	values["drop_rounds"] = int(drop_spin.value)
-	values["drop_after"] = int(drop_after_spin.value)
-	var tables := {}
-	var caps := {}
-	for row in ballast_rows.get_children():
-		if row.is_queued_for_deletion():
-			continue
-		var cls_name := (row.get_child(0) as LineEdit).text.strip_edges()
-		var kgs := []
-		for part in (row.get_child(1) as LineEdit).text.split(",", false):
-			if part.strip_edges().is_valid_int():
-				kgs.append(int(part.strip_edges()))
-		if cls_name != "" and not kgs.is_empty():
-			tables[cls_name] = kgs
-			caps[cls_name] = int((row.get_child(2) as SpinBox).value)
-	values["ballast"] = tables
-	values["ballast_caps"] = caps
+	values["class_seed"] = int(seed_spin.value)
 	var labels := {}
 	for c in class_rows.get_children():
 		if c is LineEdit and (c as LineEdit).text.strip_edges() != "":
@@ -843,27 +686,8 @@ func _collect() -> Dictionary:
 		if code != "" and cp.selected >= 0:
 			tcodes[code] = str(cp.get_item_metadata(cp.selected))
 	values["telemetry_track_codes"] = tcodes
-	var rules := []
-	for row in rule_rows.get_children():
-		if row.is_queued_for_deletion():
-			continue
-		var sp := row.get_child(0) as OptionButton
-		rules.append({"series": str(sp.get_item_metadata(maxi(sp.selected, 0))),
-			"from": int((row.get_child(1) as SpinBox).value),
-			"fuel": snappedf((row.get_child(2) as SpinBox).value, 0.01),
-			"tyre": snappedf((row.get_child(3) as SpinBox).value, 0.01),
-			"pits": (row.get_child(4) as CheckBox).button_pressed,
-			"min_stops": int((row.get_child(5) as SpinBox).value)})
-	rules.sort_custom(func(a, b):
-		if a["series"] != b["series"]:
-			return str(a["series"]) < str(b["series"])
-		return int(a["from"]) < int(b["from"]))
-	values["race_rules"] = rules
-	var rounds := {}
-	for c in rounds_box.get_children():
-		if c is SpinBox:
-			rounds[str(c.get_meta("series"))] = int((c as SpinBox).value)
-	values["season_rounds"] = rounds
+	values["rule_sets"] = rules_view.values()
+	values.merge(pen_view.values(), true)
 	var cal := []
 	for row in cal_rows.get_children():
 		if not row.is_queued_for_deletion():

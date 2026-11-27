@@ -123,7 +123,7 @@ static func _highlights(rows: Array, st: Dictionary, lead: Dictionary, file: Str
 			best = {"gain": gain, "name": r["driver"], "from": g, "to": int(r["pos"])}
 	if not best.is_empty() and best["name"] != clean.get("name", ""):   # the clean charger already says it
 		out.append({"tag": "HARD CHARGER", "name": best["name"], "text": "P%d → P%d" % [best["from"], best["to"]]})
-	var sur := _surprise_vs(rows, st, fc) if not fc.is_empty() else _surprise(rows, st)
+	var sur := _surprise_vs(rows, st, fc) if not fc.is_empty() else _surprise(rows, st, file, cls)
 	if not sur.is_empty():
 		out.append(sur)
 	var first := _first(rows, file, cls)
@@ -264,12 +264,15 @@ static func _strategy(rows: Array, st: Dictionary) -> Dictionary:
 # From the ratings, each driver's chance of finishing ahead of each other one (Elo) gives an expected
 # place and how much it normally varies; the surprise is (expected - actual) / that spread, so P8
 # from an expected P19 in a 30-car field and P2 from an expected P5 in an 11-car field compare.
-# {} when nobody did clearly better than expected.
-static func _surprise(rows: Array, st: Dictionary) -> Dictionary:
+# Only drivers with a settled rating in the class (Elo.settled): someone new to the class is rated
+# there from scratch. {} when nobody did clearly better than expected.
+static func _surprise(rows: Array, st: Dictionary, file := "", cls := "") -> Dictionary:
 	var best := {}
 	for r in rows:
 		var s: Dictionary = st.get(r["driver"], {})
 		if Reports._retired(s.get("status", "")):
+			continue
+		if file != "" and not Elo.settled(file, str(r["driver"]), cls):   # rating still finding its level
 			continue
 		var expect := 1.0
 		var vari := 0.0

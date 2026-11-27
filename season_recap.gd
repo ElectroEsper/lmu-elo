@@ -6,12 +6,13 @@ extends RefCounted
 ##   - season in numbers: races, different winners, most wins / poles / podiums / laps led, clean
 ##     races, the closest finish, league lap records set;
 ##   - awards picked from the results: cleanest driver, hard charger, comeback of the season,
-##     rookie of the year, most improved (pace gained on the grid), underdog, mistake-free (fewest costly laps),
+##     rookie of the year, most improved (pace gained on the grid), underdog (races on a settled rating), mistake-free (fewest costly laps),
 ##     Mr Consistent (lap times);
 ##   - the championship timeline (points round by round, top 5) and the turning point.
 ## Use as: var sr = SeasonRecap.build("Season 6", "Sprint GT3")
 
 const MIN_SHARE := 0.5   # awards over the season: at least half the rounds raced
+const UNDERDOG_MIN_RACES := 3   # Underdog: races judged on a settled rating
 
 
 static func build(season: String, key: String) -> Dictionary:
@@ -22,10 +23,11 @@ static func build(season: String, key: String) -> Dictionary:
 	var cls := str(ch["cls"])
 	var code := LeagueSettings.series_code(series)
 	var done := int(ch["rounds"])
-	var total := maxi(LeagueSettings.season_rounds(code) if code != "" else done, done)
+	var rs: Dictionary = ch["rules"]
+	var total := maxi(int(rs["rounds"]) if code != "" else done, done)
 	var drivers: Dictionary = ch["drivers"]
 	var names := drivers.keys()
-	names.sort_custom(func(a, b): return Reports.standing_ahead(drivers[a], drivers[b]))
+	names.sort_custom(func(a, b): return Reports.standing_ahead(drivers[a], drivers[b], rs["tie"]))
 	var standings := []
 	for d in names:
 		var e: Dictionary = drivers[d]
@@ -60,8 +62,9 @@ static func build(season: String, key: String) -> Dictionary:
 		if (t["drivers"] as Array).size() < 2:
 			continue
 		if best_team.is_empty() or int(t["points"]) > int(best_team["points"]) \
-				or Reports.standing_ahead(t, best_team):
-			best_team = {"name": str(tn), "points": int(t["points"]), "wins": int(t["wins"]),
+				or Reports.standing_ahead(t, best_team, rs["tie"]):
+			best_team = {"name": str(tn), "points": int(t["points"]), "wins": int(t["wins"]), "p2": int(t.get("p2", 0)),
+				"p3": int(t.get("p3", 0)), "poles": int(t.get("poles", 0)), "places": t.get("places", {}),
 				"members": (t["drivers"] as Array).map(func(x): return str(x["name"]))}
 	out["team"] = best_team
 	var per := _per_driver(rounds, quali, cls)
@@ -133,11 +136,11 @@ static func _timeline(out: Dictionary, ch: Dictionary, standings: Array) -> void
 static func _decided(ch: Dictionary, leader: String, done: int, total: int) -> Dictionary:
 	if leader == "":
 		return {}
-	var pts_table: Array = LeagueSettings.points()
-	var p1 := int(pts_table[0]) if not pts_table.is_empty() else 0
+	SeasonScenarios._use(ch.get("rules"))
 	var drivers: Dictionary = ch["drivers"]
 	for r in range(1, done + 1):
 		var left := total - r
+		var p1 := SeasonScenarios._round_max(str(ch["cls"]), r, total)   # a rival's best round still to come
 		var upto := func(d: String) -> Array:
 			return (drivers[d]["by_round"] as Array).slice(0, r).map(func(x): return int(x["pts"]))
 		var mine := SeasonScenarios.final_score(upto.call(leader) + SeasonScenarios._filled(left, 0), total)
@@ -158,7 +161,7 @@ static func _per_driver(rounds: Array, quali: Dictionary, cls: String) -> Dictio
 	var get_d := func(d: String) -> Dictionary:
 		if not per.has(d):
 			per[d] = {"races": 0, "inc": 0, "gained": 0, "led": 0, "poles": 0, "clean": 0, "places": [], "elo0": NAN, "elo1": NAN,
-				"laps": 0, "dnf": 0, "costly": 0, "costly_n": 0, "costly_s": 0.0, "climb": {}, "beat": 0.0, "spread": [], "starts": []}
+				"laps": 0, "dnf": 0, "costly": 0, "costly_n": 0, "costly_s": 0.0, "climb": {}, "beat": 0.0, "beat_n": 0, "spread": [], "starts": []}
 		return per[d]
 	# every dry qualifying and race of the season, one pace per driver, for Most improved:
 	# [driver, round index, "race"/"quali", 100 x ln(lap time) without success ballast]
@@ -218,8 +221,11 @@ static func _per_driver(rounds: Array, quali: Dictionary, cls: String) -> Dictio
 				p["gained"] += g - int(c["pos"])
 				if g - int(c["pos"]) > int(p["climb"].get("gain", 0)):
 					p["climb"] = {"gain": g - int(c["pos"]), "from": g, "to": int(c["pos"]), "round": ri + 1, "course": str(ev.get("course", ""))}
-			# places better than the ratings said (as the race recap's biggest surprise), finishers only
-			if not out_of_it:
+			# places better than the ratings said (as the race recap's biggest surprise), finishers only,
+			# on a settled rating: someone new to the class (from another class, say) is still rated
+			# from scratch there, so beating that rating is no surprise
+			if not out_of_it and Elo.settled(str(ev["file"]), d, cls):
+				p["beat_n"] += 1
 				var expect := 1.0
 				for o in field:
 					if o != c:
@@ -330,9 +336,14 @@ static func _awards(per: Dictionary, drivers: Dictionary, standings: Array, seas
 	var better := func(a, b) -> bool: return int(place.get(a, 999)) < int(place.get(b, 999))
 	# cleanest driver: fewest contacts per lap raced, so Enduro distances and missed laps weigh fairly
 	# (ties: more laps, then higher in the standings)
+	# and at least half the laps of the driver who raced the most (a race or two cut short is not
+	# a clean season: 1.1.8)
+	var most_laps := 0
+	for d in eligible:
+		most_laps = maxi(most_laps, int(per[d]["laps"]))
 	var clean := ""
 	for d in eligible:
-		if int(per[d]["laps"]) <= 0:
+		if int(per[d]["laps"]) <= 0 or int(per[d]["laps"]) * 2 < most_laps:
 			continue
 		if clean == "":
 			clean = d
@@ -420,11 +431,13 @@ static func _awards(per: Dictionary, drivers: Dictionary, standings: Array, seas
 	for d in eligible.filter(open):
 		if int(place.get(d, 999)) <= 3:
 			continue   # an underdog is not on the podium of the championship
+		if int(per[d]["beat_n"]) < UNDERDOG_MIN_RACES:   # races on a settled rating (Elo.settled)
+			continue
 		if float(per[d]["beat"]) >= 3.0 and (underdog == "" or float(per[d]["beat"]) > float(per[underdog]["beat"])):
 			underdog = d
 	if underdog != "":
 		awarded[underdog] = true
-		out.append({"tag": "UNDERDOG", "name": underdog, "text": "%d places better than the ratings said, over %d races" % [roundi(float(per[underdog]["beat"])), per[underdog]["races"]]})
+		out.append({"tag": "UNDERDOG", "name": underdog, "text": "%d places better than the ratings said, over %d races" % [roundi(float(per[underdog]["beat"])), per[underdog]["beat_n"]]})
 	# mistake-free: the fewest costly laps (a lap lost to an off, a spin, a big moment) per 100 laps
 	# looked at, over at least half the rounds (and 3 races, 60 laps); ties: less time lost
 	var all_k := 0

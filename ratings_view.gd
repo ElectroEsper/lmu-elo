@@ -20,12 +20,14 @@ func refresh() -> void:
 		var rank := 1
 		for row in Elo.leaderboard(b[0], b[1]):
 			var rk := Ranks.of(row["name"], b[0])
-			rows.append([rank, Elo.pretty(row["name"]), roundi(row["r"]), int(row["d"]), rk["label"],
-				"Settling" if row["d"] < Elo.SETTLED_DUELS else ""])
+			var status := "Settling" if row["d"] < Elo.SETTLED_DUELS else ""
+			if str(row.get("seed", "")) != "":   # started from their rating in another class
+				status = ("%s, started from %s" % [status, LeagueSettings.label(str(row["seed"]))]).trim_prefix(", ")
+			rows.append([rank, Elo.pretty(row["name"]), roundi(row["r"]), int(row["d"]), rk["label"], status])
 			colours.append(rk["color"])
 			rank += 1
 		tabs.add_child(TableView.build({
-			"note": "Settling = fewer than %d duels so far, so the rating still moves quickly. Rank is for the whole class (race and quali together, see Reports > Ranks and Settings)." % int(Elo.SETTLED_DUELS),
+			"note": "Settling = fewer than %d duels so far, so the rating still moves quickly. Started from <class> = the driver's first rating here began from part of their rating in that class (Settings > Driver ranks). Rank is for the whole class (race and quali together, see Reports > Ranks and Settings)." % int(Elo.SETTLED_DUELS),
 			"headers": ["#", "Driver", "Rating", "Duels", "Rank", "Status"],
 			"rows": rows,
 			"tips": ["Place on the leaderboard.", "", "Elo rating.", "Head-to-head comparisons counted so far.", "League rank in this class.", ""],

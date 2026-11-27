@@ -10,10 +10,11 @@ and shows next to the app's name in the sidebar.
 ## Getting started
 
 1. Open the project in **Godot 4.7** (or run an exported build).
-2. On the **Review** screen, drop result XMLs (or whole folders) anywhere on the window. Each file is
+2. On the **Import** screen, drop result XMLs (or whole folders) anywhere on the window. Each file is
    checked, then rated. Telemetry exports (MoTeC CSV) can be dropped the same way.
-3. Set the league up once in **Settings**: points scale, dropped rounds, series names, season length
-   and calendar, teams.
+3. Set the league up once in **Settings**: the championship rules (Rules tab: points, bonus points,
+   dropped rounds, tie-break, success ballast, race rules, rounds per season, per series and from a
+   season on), series names, calendar and teams (Season tab).
 
 File names carry the season, series and round: `s6-mc2-r.xml` = season 6, series `mc`, round 2,
 race (`-q` = qualifying). The series code is mapped to a name in Settings → Series.
@@ -22,33 +23,52 @@ race (`-q` = qualifying). The series code is mapped to a name in Settings → Se
 
 | Screen | What it does |
 |---|---|
-| Review | Check and rate dropped result files; merge duplicate driver names |
+| Import | Check and rate dropped result files |
 | Ratings | Elo per class and session (race and quali are rated separately) |
 | Drivers | Everything about one driver: ratings, history, grades, fingerprint, track fit |
 | Reports | League reports (standings, consistency, head to head, forecast record…), each exportable to Excel |
 | Profiles | Lap-data fingerprints of drivers, cars and tracks; telemetry track layouts |
 | Predict | Monte Carlo forecast of qualifying and the race, with weather (Dry / Mixed / Wet) |
-| Penalties | Steward decisions after a race: time penalties, dropped places, disqualifications |
+| Penalties | Steward decisions after a race: the league's penalty types (time, dropped places, disqualification or none), licence points and the Licence watch |
 | Graphics | Images for social media and the stream (see below) |
-| Settings | League settings, saved in `league_settings.json` |
+| Settings | League settings, saved in `league_settings.json`: Rules, Season, Ranks & grades, Look, Import |
+| Data & backups | Back up and restore, the penalties file, Excel export, merge drivers, re-read and recompute |
 
 ## League rules the tool applies
 
-- **Points**: 50, 47, 44, 41, 38, 35, then one less per place down to 1 (editable in Settings).
-- **Dropped rounds**: each driver's worst round is dropped, from round 3 on. A missed round counts 0
+Every championship rule is a **rule set** (Settings > Rules): one per series, from a season on.
+When the rules change, a new rule set starts from that season, so past seasons keep the rules
+they were raced under. A rule set holds:
+
+- **Points** per class finish (a table per class if needed), qualifying points, bonus points (pole,
+  fastest lap, leading a lap, most laps led, finishing) and a multiplier per round (double points).
+- **Who scores**: laps needed, or a share of the class winner's laps; whether a retirement scores
+  its classified place. A no-start or a disqualification (in the file or on the Penalties page)
+  scores 0.
+- **Dropped rounds**: each driver's worst rounds, from a given round on. A missed round counts 0
   and is dropped first.
-- **Scoring**: a driver must complete at least 1 lap to score. 0 laps (no-start or lap-1 crash) =
-  DNS = 0 points. A disqualification (in the file or applied on the Penalties page) = 0 points.
-- **Success ballast**: each class finish adds or takes off kg for the next race (GT3 +15/+10/+5/0/-5/-10/-15,
-  Hyper and LMP3 +10/+5/+2/0/-2/-5/-10 for P1 to P7 or lower; editable in Settings). A DNF counts as P7
-  or lower; a disqualification, a no-start or a missed race changes nothing. Never below 0, at most
-  45 kg for GT3 and 30 kg for Hypercars and LMP3 (the result files show both caps), per season and series, and it follows a driver
-  who changes class. Positions are taken after the Penalties page. The result files record what
-  each car carried, and season 6 replays to it. Shown in the standings report and graphic and on the
-  Predict screen. Its cost is learned from the league's races, comparing each driver with their own
-  races of the same season and series (about 0.15 s per 10 kg on a 100 s lap). Slowing the cars by
-  it in the forecast is an upgrade, off by default: replaying past races it made the forecast
-  worse, because ballast goes to the drivers on form.
+- **Tie-break**: an ordered countback (wins, 2nd, 3rd... places, poles, best latest result, fewer
+  retirements, more races).
+- **Teams**: every driver counts (each after their own drops), or the best N each round.
+- **Success ballast**: kg per class finish with a minimum and maximum per class; added up race after
+  race, the latest result only, or by championship place; starting again each season or never; a
+  retirement counting as the last line, as its classified place or not at all; following a driver
+  who changes class or kept per class. Positions are taken after the Penalties page.
+- **Race rules**: the server's fuel and tyre multipliers, routine and compulsory pit stops, and the
+  rounds in a season.
+
+Presets: OOFS Racing, F1-style, IMSA-style, Endurance (double points in the final) and Blank.
+
+The OOFS Racing rules (this league): 50, 47, 44, 41, 38, 35, then one less per place down to 1;
+the worst round dropped from round 3 on; a retirement scores its place; ties by wins, 2nd places,
+3rd places, then poles; success ballast added up per season and series (GT3 +15/+10/+5/0/-5/-10/-15,
+Hyper and LMP3 +10/+5/+2/0/-2/-5/-10 for P1 to P7 or lower, a retirement as P7 or lower), 0 to 45 kg
+for GT3 and 30 kg for Hypercars and LMP3, following a driver who changes class. The result files
+record what each car carried, and season 6 replays to it. Ballast is shown in the standings and on
+the Predict screen. Its cost is learned from the league's races (about 0.15 s per 10 kg on a 100 s
+lap); slowing the cars by it in the forecast is an upgrade, off by default (replaying past races it
+made the forecast worse, because ballast goes to the drivers on form).
+
 - **Current form**: a driver's race pace over their last 5 races against their own average
   (Profiles > Drivers "Form %", and the driver profile), shown from 6 races in a class. The
   forecast carries half of it into the next race (Current form upgrade, on: replaying past races
@@ -56,8 +76,8 @@ race (`-q` = qualifying). The series code is mapped to a name in Settings → Se
 - **Lap records**: the league's own records per track (layout) and class, from the best laps in
   the result files: the lap record (any session) and the race lap record, with how each came down
   (Profiles > Layout > Records). A disqualified driver's lap never counts.
-- **Championships**: one per season, series and class. Team championships: one per series and
-  class, the sum of both drivers' points after their own drops (line-ups in Settings → Teams).
+- **Championships**: one per season, series and class, under its rule set. Team championships: one
+  per series and class (line-ups in Settings > Season > Teams).
 
 ## Ratings
 
@@ -144,4 +164,5 @@ gets stuck. See `tests/README.md` for details.
   (drawing).
 - Files: `app_paths.gd` (where everything is kept, first-start copy, backup and restore).
 - Models: `driver_grades.gd`, `ranks.gd`, `track_grades.gd`, `driver_track_fit.gd`,
-  `wet_weather.gd`, `season_scenarios.gd`, `league_settings.gd`.
+  `wet_weather.gd`, `season_scenarios.gd`, `league_settings.gd`, `league_rules.gd` (rule sets),
+  `rules_view.gd` (Settings > Rules).

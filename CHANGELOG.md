@@ -4,6 +4,101 @@ The version lives in `project.godot` (Project Settings > Application > Config > 
 shows it next to its name in the sidebar and in the window title; an exported .exe takes it as its
 file and product version when those export fields are left empty.
 
+## 1.2.1
+- Penalty types: Settings has a new Penalties & licence tab. Name your own penalty types, each with
+  a race penalty (a time, places dropped, disqualification, or none) and licence points. "Load a
+  preset list" fills in eight common ones. The Penalties screen's type list and its right-click
+  menu list these; the race penalty and points can still be changed for one case.
+- A penalty can now be "no race penalty" (a warning that only gives licence points).
+- Licence points (off until turned on): drivers collect points from 0 or lose them from a starting
+  number; kept for the whole league or per series; they expire after N races the driver started,
+  after N days, at the season's end, or never. Thresholds you name trigger a warning, a qualifying
+  ban or a race ban for the driver's next race; a race ban can clear the points once served.
+  - Penalties screen: a Licence column, what a penalty would do to the driver's licence before
+    applying it, and a Licence watch beside the applied penalties.
+  - Penalties applied before licence points are listed once, to match each to a type.
+  - Reports > Licence points: everyone's points, thresholds reached, what comes next, bans served,
+    and every penalty with points.
+  - Import flags a driver with a ban who appears in a result file. Predict puts a driver with a
+    qualifying ban at the back of the predicted grid.
+  - Licence points never change ratings, standings or results.
+
+## 1.2.0
+- Championship rules for any league: Settings has a new Rules tab with one rule set per series,
+  from a season on. When the rules change, add a rule set from that season: past seasons keep the
+  rules they were raced under. Each rule set holds:
+  - points per class finish (a table per class if needed), qualifying points, bonus points (pole,
+    fastest lap, leading a lap, most laps led, finishing) and a points multiplier per round;
+  - who scores: laps needed or a share of the winner's laps, and whether a retirement scores;
+  - dropped rounds and the round they start from;
+  - the tie-break order (wins, 2nd to 6th places, poles, best latest result, fewer retirements,
+    more races);
+  - team scoring: every driver, or the best N each round;
+  - success ballast: kg per class finish with a minimum and maximum; added up, latest result only,
+    or by championship place; starting again each season or never; what a retirement does; whether
+    it follows a driver into another class;
+  - race rules (fuel and tyre multipliers, pit stops) and rounds per season.
+- Presets to start from: OOFS Racing, F1-style, IMSA-style, Endurance (double points in the final),
+  Blank.
+- Your settings become rule sets by themselves (Enduro Seasons 1-3, Enduro from Season 4, Sprint);
+  every standing, team result, ballast, title scenario and recap is unchanged (checked on all six
+  seasons). The Standings, Success ballast and Race rules cards and the rounds per season moved
+  into the Rules tab; the Championship tab is now Season (series, teams, calendar).
+- Standings, team standings, the season recap, the title scenarios, success ballast and the
+  forecast's pit rules all follow the rule set of their series and season. Title chances and
+  "can still reach" count bonus points and multipliers, so a title is never called too early.
+- The standings report's note gives the rule set's name, points, bonuses and tie-break.
+
+## 1.1.11
+- Penalties: click a driver's row to pick them in the form. Right-click it for a quick penalty
+  (5 / 10 / 30 s, drop 1 or 3 places, disqualify, or "Other penalty..."): it goes into the form
+  with its result previewed, and Apply penalty (or Enter) confirms it.
+
+## 1.1.10
+- Predict, "Save for the record": when a forecast for the same race is already saved and the race
+  hasn't been imported yet (same class, series, track and kind: before quali, after quali or race
+  only), a dialog offers Replace, Keep both or Cancel. Replace deletes the earlier one.
+- Forecast record: only the newest forecast for a race counts (per class and kind), so a forecast
+  saved twice no longer counts twice. Season 6 Monza R6 was saved twice: it now counts once per
+  class, and the note says how many earlier saves were left out.
+
+## 1.1.9
+- Ratings: a driver's first rating in a new class starts from part of their rating in the class
+  they raced most (at least about 3-4 races there), instead of from 1500. Default 50% of the
+  distance from 1500: 1800 in GT3 starts LMP3 at 1650, 1400 starts at 1450. Not one-to-one, since
+  a driver can suit one class better than another, and the new rating still moves fast at first.
+  On the league's 21 class switches this predicts their first races clearly better (40-60% best).
+- Settings > Ranks & grades > Driver ranks: "New class: start from" (0-100%, 0 = from 1500 as
+  before).
+- Applies to ratings created from now on. To apply it to every past rating, run Data > Recompute
+  all (a backup is made first). On the Season 6 data most ratings move by a point or two; class
+  switchers move most (Paret LMP3 1590 -> 1674, Butkus Hyper +98, Kach Hyper +66, MacLennan GT3
+  -62). Hyper's average rises to about 1530: most of its drivers came from GT3 rated above 1500.
+- Ratings screen: a seeded rating shows "started from GT3" (or its class) in Status.
+- Forecast: a driver with fewer than 8 races in the class and no rating there yet starts from 45%
+  of their pace in their other class (at least 3 races there) instead of the class average.
+  Backtest on 96 races: predicted quali Brier 0.2276 -> 0.2265, winner log-loss 1.578 -> 1.547.
+
+## 1.1.8
+- Season recap, Cleanest Driver: also needs at least half the laps of the driver who raced the
+  most (a race or two cut short is not a clean season). Season 6 Sprint LMP3: C M Wilson (4
+  contacts in 101 laps) instead of Dave Harris (no contact in 38 laps).
+- Season recap, Underdog: needs at least 3 races judged on a settled rating. Season 6 Enduro Hyper
+  has no Underdog now (Willie Mangram had 2).
+- Knock-on in Sprint LMP3: Comeback of the season goes to Ily Bordiyan, Mr Consistent to Hans
+  Montes.
+
+## 1.1.7
+- Season recap Underdog and race recap Biggest surprise only count races where the driver's
+  rating in that class was settled: at least 5 earlier races in the class. Each class has its own
+  rating, so a driver new to a class (from another class, or new to the league) starts there from
+  scratch and "beating the ratings" there was no surprise.
+- Season 6: Sprint LMP3 no longer gives Underdog to Guillermo Paret (about 1,820 in GT3, rated
+  from scratch in LMP3); no one else qualifies there. Sprint GT3 goes to Alexandre Urie (was
+  Scarlett Brown, in her first GT3 races), Enduro Hyper to Willie Mangram (was Ethan Gonzales,
+  new to Hyper).
+- The Underdog line counts only those races ("over 3 races").
+
 ## 1.1.6
 - Standings ties follow the league's rules: level on points, more wins, then more 2nd places,
   then more 3rd places, then more poles (before: more wins, then more podiums). The same rule is

@@ -273,6 +273,9 @@ func _auto_confirm_rest() -> void:
 			auto_btn.visible = not queue.is_empty()
 			shell.set_status("File %d of %d: %s needs a league name before it is rated." % [batch["total"] - queue.size(), batch["total"], d["file"]])
 			return
+		for t in ban_notes(d):
+			shell.set_status(t)
+			batch["bans"] = batch.get("bans", []) + [t]
 		_note_suspects(d)
 		Elo.confirm_draft(d)
 		batch["rated"] += 1
@@ -304,6 +307,9 @@ func _finish_batch() -> void:
 			parts.append("%s (like %s)" % [n, " / ".join(PackedStringArray(sus[n]))])
 		text += "\nThese new names look like existing drivers and were kept separate: %s. If any are the same person, use Ratings > Merge drivers." % ", ".join(parts)
 	batch["suspects"] = {}
+	if not batch.get("bans", []).is_empty():
+		text += "\n" + "\n".join(PackedStringArray(batch["bans"]))
+	batch["bans"] = []
 	shell.set_status(text)
 	shell.data_changed()
 
@@ -417,6 +423,12 @@ func _show_warnings() -> void:
 			row.add_child(_btn("Merge into " + s, _merge.bind(n, s)))
 		row.add_child(_btn("Keep as new", _keep_new.bind(n)))
 		warnings.add_child(row)
+	for t in ban_notes(draft):
+		var bl := Label.new()
+		bl.text = t
+		bl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		bl.add_theme_color_override("font_color", Color("ef6a6a"))
+		warnings.add_child(bl)
 	if not draft["duplicate"] and not Elo.is_league_name(str(draft["file"])):
 		warnings.add_child(_league_name_row())
 	else:
@@ -478,6 +490,26 @@ func _league_name_row() -> Control:
 	row.add_child(preview)
 	_update_league_name(preview)
 	return box
+
+
+# Licence points: drivers in this file with a ban waiting for their next race. A flag only:
+# the file is rated as it is.
+static func ban_notes(d: Dictionary) -> PackedStringArray:
+	var out := PackedStringArray()
+	if d.is_empty() or d.get("duplicate", false) or not Licence.on():
+		return out
+	var code := Elo.series_code(str(d.get("file", "")))
+	var seen := {}
+	for sess in d.get("orders", {}):
+		for cls in d["orders"][sess]:
+			for n in d["orders"][sess][cls]:
+				var k := Elo.resolve(str(n))
+				if seen.has(k):
+					continue
+				seen[k] = true
+				for b in Licence.pending(k, code):
+					out.append("⚑ %s has a %s (licence points, from %s) and is in this file." % [Elo.pretty(k), str(b["name"]).to_lower(), str(b["from"]).get_basename()])
+	return out
 
 
 func _league_file_name() -> String:

@@ -479,8 +479,21 @@ func forecast_record() -> Array:
 	var colours := []
 	var waiting := []
 	var by_class := {}   # class -> [scores]
+	# one forecast per race, class and kind (before quali / after quali / race only): the newest
+	# made before the race counts (an earlier save for the same race was replaced, 1.1.10)
+	var newest := {}
+	var scored := {}
+	for fc in all:   # oldest first
+		var s0 := Predict.score_forecast(fc)
+		scored[fc["file"]] = s0
+		if not s0.is_empty():
+			newest["%s|%s|%d" % [s0["event"], fc["class"], int(fc.get("mode", 0))]] = fc["file"]
+	var superseded := 0
 	for fc in all:
-		var s := Predict.score_forecast(fc)
+		var s: Dictionary = scored[fc["file"]]
+		if not s.is_empty() and newest["%s|%s|%d" % [s["event"], fc["class"], int(fc.get("mode", 0))]] != fc["file"]:
+			superseded += 1
+			continue
 		var made := Time.get_date_string_from_unix_time(int(fc["made_at"]))
 		var mode: String = ["after quali", "before quali", "race only"][clampi(int(fc.get("mode", 0)), 0, 2)]
 		if s.is_empty():
@@ -524,6 +537,9 @@ func forecast_record() -> Array:
 	var note := "Each saved forecast is judged on the first race of its class imported within %d days after it was made. Favourite = the driver forecast to finish first. Podium = how many of the forecast top three finished on the podium. Position error = how far, on average, each driver finished from their expected place. Winner's chance = what the forecast gave the driver who won (a good forecast gives winners a fair chance, not always the top one)." % Predict.MATCH_DAYS
 	if not waiting.is_empty():
 		note += " Waiting for results: " + ", ".join(PackedStringArray(waiting)) + "."
+	note += " Only the newest forecast for a race counts (per class, and per kind: before quali, after quali, race only)."
+	if superseded > 0:
+		note += " %d earlier save%s for the same race%s not counted." % [superseded, "" if superseded == 1 else "s", " is" if superseded == 1 else "s are"]
 	if not summary.is_empty():
 		tables.append(_table("Summary", ["Class", "Forecasts", "Favourite won", "Podium hits", "Position error", "Winner's chance"], summary, note))
 		var t := _table("Forecasts", ["Made", "Race", "Class", "Track", "Forecast", "Winner (chance, forecast place)", "Favourite won", "Podium", "Position error"], rows,
@@ -633,59 +649,109 @@ func season_recap() -> Array:
 func standings() -> Array:
 	if season == "":
 		return _standings_all_time()
-	var POINTS := LeagueSettings.points()
-	var drops := maxi(int(LeagueSettings.get_value("drop_rounds")), 0)
 	var tables := []
 	var champs := season_points(season)
 	var keys := champs.keys()
 	keys.sort()
 	for k in keys:
 		var ch: Dictionary = champs[k]
+		var rs: Dictionary = ch["rules"]
 		var rows := []
 		for d in ch["drivers"]:
 			var e: Dictionary = ch["drivers"][d]
 			rows.append([0, d, e["points"], e["dropped"], e["total"], e["wins"], e["pod"], e["races"],
 				e["ballast"] if int(e["ballast"]) >= 0 else ""])
-		rows.sort_custom(func(r1, r2): return standing_ahead(ch["drivers"][r1[1]], ch["drivers"][r2[1]]))
+		rows.sort_custom(func(r1, r2): return standing_ahead(ch["drivers"][r1[1]], ch["drivers"][r2[1]], rs["tie"]))
 		for i in rows.size():
 			rows[i][0] = i + 1
+		var drops := maxi(int(rs["drop_rounds"]), 0)
+		var n_drop := LeagueRules.drops_for(rs, int(ch["rounds"]))
 		var drop_txt := "No dropped rounds." if drops == 0 else (
-			("Worst %d round%s of %d dropped (a missed round counts as 0 and goes first). Dropped = points not counted; Total = before dropping." % [LeagueSettings.drops_for(int(ch["rounds"])), "" if LeagueSettings.drops_for(int(ch["rounds"])) == 1 else "s", ch["rounds"]]) if LeagueSettings.drops_for(int(ch["rounds"])) > 0 else
-			("No rounds dropped yet: drops count once %d rounds are done (%d of the season so far)." % [int(LeagueSettings.get_value("drop_after")), ch["rounds"]]))
+			("Worst %d round%s of %d dropped (a missed round counts as 0 and goes first). Dropped = points not counted; Total = before dropping." % [n_drop, "" if n_drop == 1 else "s", ch["rounds"]]) if n_drop > 0 else
+			("No rounds dropped yet: drops count once %d rounds are done (%d of the season so far)." % [int(rs["drop_after"]) + 1, ch["rounds"]]))
 		if drops > 0 and ch["rounds"] <= drops:
 			drop_txt = "Only %d round%s so far: nothing is dropped until there are more rounds than drops." % [ch["rounds"], "" if ch["rounds"] == 1 else "s"]
 		tables.append(_table(str(k), ["Pos", "Driver", "Points", "Dropped", "Total", "Wins", "Podiums", "Races", "Ballast kg"], rows,
-			"%s %s championship. %s Points for P1 onwards: %s (Settings). %s Ballast kg: success ballast carried into the next race (Settings > Success ballast)." % [
-				season, ch["series"] if ch["series"] != "" else ch["cls"], drop_txt, "-".join(PackedStringArray(POINTS.map(func(p): return str(p)))), TIE_NOTE]))
+			"%s %s championship, rule set \"%s\" (Settings > Rules). %s %s %s Ballast kg: success ballast carried into the next race." % [
+				season, ch["series"] if ch["series"] != "" else ch["cls"], rs["name"], drop_txt, rules_summary(rs, str(ch["cls"])), LeagueRules.tie_text(rs)]))
 	return tables
 
 
-# Season championships: {"<series> <class>": {"series", "cls", "rounds", "drivers": {name:
-#   {"points" (after dropping), "dropped", "total", "wins", "pod", "races"}}}}
-# Each series is its own championship. A round is a race event of that series and class in the
-# season; a driver's missed rounds count as 0, and their worst `drop_rounds` rounds are dropped,
-# but only once the championship has more rounds than drops.
+# A rule set's scoring in one line: "Points for P1 onwards: 50-47-44... Pole +1. Round 6 x2."
+static func rules_summary(rs: Dictionary, cls: String) -> String:
+	var table: Array = LeagueRules._for_class(rs["class_points"], cls, rs["points"])
+	var txt := "Points for P1 onwards: %s." % "-".join(PackedStringArray(table.map(func(p): return str(p))))
+	var extra := PackedStringArray()
+	if not (rs["quali_points"] as Array).is_empty():
+		extra.append("qualifying %s" % "-".join(PackedStringArray((rs["quali_points"] as Array).map(func(p): return str(p)))))
+	for pair in [["pole", "pole"], ["fastest", "fastest lap"], ["led", "leading a lap"], ["most_led", "most laps led"], ["finish", "finishing"]]:
+		if int(rs["bonus"][pair[0]]) != 0:
+			extra.append("%s %+d" % [pair[1], int(rs["bonus"][pair[0]])])
+	for r in rs["round_x"]:
+		if float(rs["round_x"][r]) != 1.0:
+			extra.append("round %s x%s" % [r, String.num(float(rs["round_x"][r]))])
+	if not extra.is_empty():
+		txt += " Also: " + ", ".join(extra) + "."
+	if not bool(rs["dnf_scores"]):
+		txt += " A retirement scores nothing."
+	if int(rs["min_pct"]) > 0:
+		txt += " Scoring needs %d%% of the winner's laps." % int(rs["min_pct"])
+	return txt
+
+
+# Season championships: {"<series> <class>": {"series", "cls", "rounds", "rules" (its rule set,
+#   Settings > Rules), "drivers": {name: {"points" (after dropping), "dropped", "total", "wins",
+#   "pod", "p2", "p3", "places": {"1": n, "2": n...}, "poles", "dnfs", "races", "by_round",
+#   "ballast"}}}}
+# Each series is its own championship, scored under the rule set it ran under that season: points
+# per class finish (with bonus points, qualifying points and a round's multiplier), who scores, and
+# dropped rounds. A round is a race event of that series and class in the season; a driver's missed
+# rounds count as 0, and their worst rounds are dropped once the rules say so.
 func season_points(for_season: String) -> Dictionary:
-	var POINTS := LeagueSettings.points()
-	var drops := maxi(int(LeagueSettings.get_value("drop_rounds")), 0)
 	var champs := {}
+	var quali_pts := {}   # champ key -> {driver: points}, waiting for that championship's next race
 	for ev in Elo.history:
 		if Elo.season_of(ev) != for_season:
 			continue
 		var series := Elo.series_of(ev)
+		var rs := LeagueRules.for_season(for_season, series)
 		var round_seen := {}
-		for c in ev["changes"]:
-			if c["sess"] == "quali" and int(c["pos"]) == 1:   # poles: the last tie-break
-				var kq := ("%s %s" % [series, c["cls"]]).strip_edges()
-				if not champs.has(kq):
-					champs[kq] = {"series": series, "cls": c["cls"], "rounds": 0, "results": {}, "poles": {}}
+		for c in ev["changes"]:   # qualifying first: poles (a tie-break), pole bonus, qualifying points
+			if c["sess"] != "quali":
+				continue
+			var kq := ("%s %s" % [series, c["cls"]]).strip_edges()
+			if not champs.has(kq):
+				champs[kq] = {"series": series, "cls": c["cls"], "rounds": 0, "results": {}, "poles": {}, "rules": rs}
+			var qp := LeagueRules.quali_points(rs, int(c["pos"]))
+			if int(c["pos"]) == 1:
 				champs[kq]["poles"][str(c["driver"])] = int(champs[kq]["poles"].get(str(c["driver"]), 0)) + 1
+				qp += int(rs["bonus"]["pole"])
+			if qp > 0:
+				if not quali_pts.has(kq):
+					quali_pts[kq] = {}
+				quali_pts[kq][str(c["driver"])] = qp
+		var race_stats: Dictionary = ev.get("stats", {}).get("race", {})
+		var class_info := {}   # class -> {"laps": winner's laps, "fastest": driver, "most_led": laps}
+		for cls in race_stats:
+			var info := {"laps": 0, "fastest": "", "best": INF, "most_led": 0}
+			for d in race_stats[cls]:
+				var st: Dictionary = race_stats[cls][d]
+				if str(st.get("status", "")) == "DQ":
+					continue
+				info["laps"] = maxi(int(info["laps"]), int(st.get("laps", 0)))
+				info["most_led"] = maxi(int(info["most_led"]), int(st.get("led", 0)))
+				if float(st.get("best", 0.0)) > 0.0 and float(st["best"]) < float(info["best"]):
+					info["best"] = float(st["best"])
+					info["fastest"] = str(d)
+			class_info[cls] = info
+		for c in ev["changes"]:
 			if c["sess"] != "race":
 				continue
 			var k := ("%s %s" % [series, c["cls"]]).strip_edges()
 			if not champs.has(k):
-				champs[k] = {"series": series, "cls": c["cls"], "rounds": 0, "results": {}, "poles": {}}
+				champs[k] = {"series": series, "cls": c["cls"], "rounds": 0, "results": {}, "poles": {}, "rules": rs}
 			var ch: Dictionary = champs[k]
+			ch["rules"] = rs
 			if not round_seen.has(k):
 				round_seen[k] = true
 				ch["rounds"] += 1
@@ -693,30 +759,47 @@ func season_points(for_season: String) -> Dictionary:
 			if not ch["results"].has(d):
 				ch["results"][d] = []
 			var p := int(c["pos"])
-			var pts_p: int = POINTS[p - 1] if p <= POINTS.size() else 0
+			var st: Dictionary = race_stats.get(c["cls"], {}).get(d, {})
+			var info: Dictionary = class_info.get(c["cls"], {})
+			var status := str(st.get("status", ""))
+			var retired := Elo._retired_status(status)
 			# disqualified after the race (Penalties page): classified last but scores nothing, like a
 			# no-start (zero-lap drivers and DQs in the result file never reach the results at all)
-			if str(ev.get("stats", {}).get("race", {}).get(c["cls"], {}).get(d, {}).get("status", "")) == "DQ":
-				pts_p = 0
-			ch["results"][d].append({"pts": pts_p, "pos": p, "round": int(ch["rounds"]) - 1})
+			var dq := status == "DQ"
+			var laps := int(st.get("laps", 0)) if st.has("laps") else int(info.get("laps", 0))
+			var scores := not dq and laps >= int(rs["min_laps"]) and (not retired or bool(rs["dnf_scores"])) \
+				and (int(rs["min_pct"]) <= 0 or laps * 100 >= int(rs["min_pct"]) * int(info.get("laps", 0)))
+			var pts := LeagueRules.finish_points(rs, str(c["cls"]), p) if scores else 0
+			if not dq:
+				var bonus: Dictionary = rs["bonus"]
+				if str(info.get("fastest", "")) == d:
+					pts += int(bonus["fastest"])
+				if int(st.get("led", 0)) > 0:
+					pts += int(bonus["led"])
+					if int(st["led"]) == int(info.get("most_led", 0)):
+						pts += int(bonus["most_led"])
+				if not retired and status.to_lower().begins_with("finished"):
+					pts += int(bonus["finish"])
+				pts += int(quali_pts.get(k, {}).get(d, 0))
+			pts = int(round(pts * LeagueRules.round_factor(rs, int(ch["rounds"]))))
+			ch["results"][d].append({"pts": pts, "pos": p, "round": int(ch["rounds"]) - 1, "dnf": retired or dq})
+		for k in round_seen:   # qualifying points go to that championship's race only
+			quali_pts.erase(k)
 	for k in champs:
 		var ch: Dictionary = champs[k]
+		var rs: Dictionary = ch["rules"]
 		var sb := SuccessBallast.season(for_season, str(ch["series"]))
-		var has_ballast := not SuccessBallast.table_for(str(ch["cls"])).is_empty()
+		var has_ballast := not LeagueRules.ballast_class(rs, str(ch["cls"])).is_empty()
 		var drivers := {}
 		for d in ch["results"]:
 			var res: Array = ch["results"][d]
 			var pts := []
-			var wins := 0
-			var pod := 0
-			var p2 := 0
-			var p3 := 0
+			var places := {}
+			var dnfs := 0
 			for r in res:
 				pts.append(r["pts"])
-				wins += 1 if r["pos"] == 1 else 0
-				pod += 1 if r["pos"] <= 3 else 0
-				p2 += 1 if r["pos"] == 2 else 0
-				p3 += 1 if r["pos"] == 3 else 0
+				places[str(r["pos"])] = int(places.get(str(r["pos"]), 0)) + 1
+				dnfs += 1 if r["dnf"] else 0
 			while pts.size() < ch["rounds"]:
 				pts.append(0)   # missed rounds
 			pts.sort()
@@ -724,7 +807,7 @@ func season_points(for_season: String) -> Dictionary:
 			for p in pts:
 				total += p
 			var dropped := 0
-			var n_drop := LeagueSettings.drops_for(int(ch["rounds"]))   # none in the first rounds of a season
+			var n_drop := LeagueRules.drops_for(rs, int(ch["rounds"]))   # none in the first rounds of a season
 			if n_drop > 0:
 				for i in mini(n_drop, pts.size()):
 					dropped += pts[i]
@@ -735,7 +818,9 @@ func season_points(for_season: String) -> Dictionary:
 			for r in res:
 				by_round[int(r["round"])] = {"pts": r["pts"], "pos": r["pos"]}
 			drivers[d] = {"points": total - dropped, "dropped": dropped, "total": total,
-				"wins": wins, "pod": pod, "p2": p2, "p3": p3, "poles": int(ch["poles"].get(d, 0)), "races": res.size(), "by_round": by_round,
+				"wins": int(places.get("1", 0)), "pod": int(places.get("1", 0)) + int(places.get("2", 0)) + int(places.get("3", 0)),
+				"p2": int(places.get("2", 0)), "p3": int(places.get("3", 0)), "places": places, "dnfs": dnfs,
+				"poles": int(ch["poles"].get(d, 0)), "races": res.size(), "by_round": by_round,
 				"ballast": int(sb.get(d, {}).get("kg", 0)) if has_ballast else -1}   # kg into the next race; -1 = class has none
 		ch["drivers"] = drivers
 		ch.erase("results")
@@ -747,22 +832,16 @@ func season_points(for_season: String) -> Dictionary:
 	return champs
 
 
-# Standings order: more points; level on points, the countback of the league's rules: more wins,
-# then more 2nd places, then more 3rd places, then more poles. a, b: a driver's or a team's entry
-# from season_points / team_points (or a row carrying the same keys).
-static func standing_ahead(a: Dictionary, b: Dictionary) -> bool:
-	for f in ["points", "wins", "p2", "p3", "poles"]:
-		if int(a.get(f, 0)) != int(b.get(f, 0)):
-			return int(a.get(f, 0)) > int(b.get(f, 0))
-	return false
-
-
-const TIE_NOTE := "Ties: more wins, then more 2nd places, then 3rd places, then poles."
+# Standings order: more points; level on points, a rule set's countback (LeagueRules.ahead).
+# tie: the rule set's "tie" order (the default is the OOFS one: wins, 2nds, 3rds, poles).
+static func standing_ahead(a: Dictionary, b: Dictionary, tie: Array = ["wins", "p2", "p3", "poles"]) -> bool:
+	return LeagueRules.ahead(a, b, tie)
 
 
 # Team championships of a season, from Settings > Teams: {"<series> <class>": {"series", "cls",
 # "rounds", "teams": {team: {"points", "dropped", "wins", "pod", "drivers": [{"name", "points"}]}}}}.
-# A team scores the sum of its drivers' championship points, each after their own dropped rounds.
+# A team scores the sum of its drivers' championship points, each after their own dropped rounds;
+# or, when its rule set says so ("team_best"), the best N drivers' points each round, then drops.
 func team_points(for_season: String) -> Dictionary:
 	var champs := season_points(for_season)
 	var season_n := int(for_season.trim_prefix("Season "))
@@ -772,29 +851,53 @@ func team_points(for_season: String) -> Dictionary:
 			continue
 		var key := ("%s %s" % [LeagueSettings.series_name(str(t.get("series", ""))), str(t.get("cls", ""))]).strip_edges()
 		var ch: Dictionary = champs.get(key, {})
+		var rs: Dictionary = ch.get("rules", LeagueRules.for_season(for_season, LeagueSettings.series_name(str(t.get("series", "")))))
 		if not out.has(key):
-			out[key] = {"series": ch.get("series", ""), "cls": t.get("cls", ""), "rounds": int(ch.get("rounds", 0)), "teams": {}}
-		var e := {"points": 0, "dropped": 0, "wins": 0, "pod": 0, "p2": 0, "p3": 0, "poles": 0, "drivers": []}
+			out[key] = {"series": ch.get("series", ""), "cls": t.get("cls", ""), "rounds": int(ch.get("rounds", 0)), "teams": {}, "rules": rs}
+		var e := {"points": 0, "dropped": 0, "wins": 0, "pod": 0, "p2": 0, "p3": 0, "poles": 0, "dnfs": 0, "races": 0,
+			"places": {}, "drivers": []}
+		var members := []
 		for d in t.get("drivers", []):
 			if str(d) == "":
 				continue
 			var de: Dictionary = ch.get("drivers", {}).get(str(d), {})
+			members.append(de)
 			e["points"] += int(de.get("points", 0))
 			e["dropped"] += int(de.get("dropped", 0))
-			e["wins"] += int(de.get("wins", 0))
-			e["pod"] += int(de.get("pod", 0))
-			for f in ["p2", "p3", "poles"]:
+			for f in ["wins", "pod", "p2", "p3", "poles", "dnfs", "races"]:
 				e[f] += int(de.get(f, 0))
+			for pl in de.get("places", {}):
+				e["places"][pl] = int(e["places"].get(pl, 0)) + int(de["places"][pl])
 			e["drivers"].append({"name": str(d), "points": int(de.get("points", 0))})
+		var best_n := int(rs["team_best"])
+		if best_n > 0:   # each round, the best N of the team's drivers count; then the rule set's drops
+			var per_round := []
+			for i in int(ch.get("rounds", 0)):
+				var pts := members.map(func(de): return int(de.get("by_round", [])[i]["pts"]) if i < (de.get("by_round", []) as Array).size() else 0)
+				pts.sort()
+				pts.reverse()
+				var sum := 0
+				for j in mini(best_n, pts.size()):
+					sum += int(pts[j])
+				per_round.append(sum)
+			var total := 0
+			for v in per_round:
+				total += int(v)
+			per_round.sort()
+			var dropped := 0
+			for i in mini(LeagueRules.drops_for(rs, int(ch.get("rounds", 0))), per_round.size()):
+				dropped += int(per_round[i])
+			e["points"] = total - dropped
+			e["dropped"] = dropped
 		out[key]["teams"][str(t.get("name", "Team"))] = e
 	return out
 
 
 # All seasons together: plain sum, no dropped rounds (those belong to a single season).
 func _standings_all_time() -> Array:
-	var POINTS := LeagueSettings.points()
 	var data := {}   # class -> driver -> {"pts", "wins", "pod", "n"}
 	for ev in Elo.history:
+		var rs := LeagueRules.for_season(Elo.season_of(ev), Elo.series_of(ev))   # the points of its own rules
 		for c in ev["changes"]:
 			if c["sess"] != "race":
 				continue
@@ -807,8 +910,7 @@ func _standings_all_time() -> Array:
 			var e: Dictionary = data[cls][d]
 			var p := int(c["pos"])
 			e["n"] += 1
-			if p <= POINTS.size():
-				e["pts"] += POINTS[p - 1]
+			e["pts"] += LeagueRules.finish_points(rs, cls, p)
 			if p == 1:
 				e["wins"] += 1
 			if p <= 3:
@@ -828,7 +930,7 @@ func _standings_all_time() -> Array:
 		for i in rows.size():
 			rows[i][0] = i + 1
 		tables.append(_table(str(cls), ["Pos", "Driver", "Points", "Wins", "Podiums", "Races"], rows,
-			"All seasons and series together, every race counted (no dropped rounds). Pick a season for the championship standings."))
+			"All seasons and series together, every race counted at the finishing points of its own rules (no dropped rounds, bonus points or multipliers). Pick a season for the championship standings."))
 	return tables
 
 
@@ -910,6 +1012,43 @@ func driver_profile(driver_name: String) -> Array:
 	for t in tables:
 		if not t["rows"].is_empty():
 			out.append(t)
+	return out
+
+
+# ---------- Licence points (Settings > Penalties & licence; licence.gd) ----------
+## Every driver with licence points: points now, the threshold reached, what comes next, bans
+## served, and every penalty with points. Never changes any result.
+func licence_points() -> Array:
+	if not Licence.on():
+		return [_table("Licence points", ["Note"], [["Licence points are off. Turn them on in Settings > Penalties & licence."]])]
+	var c: Dictionary = Licence.cfg()
+	var per_series: bool = c["scope"] == "series"
+	var rows := []
+	for r in Licence.report_rows():
+		var row := [r["driver"]]
+		if per_series:
+			row.append(LeagueSettings.series_name(str(r["series"])))
+		row.append_array([r["shown"], r["total"], r["level"] if r["level"] != "" else "-", r["next"], r["served"]])
+		rows.append(row)
+	var heads := ["Driver"] + (["Series"] if per_series else []) + [("Points left" if c["mode"] == "lose" else "Points"), "Points ever given", "Reached", "Next", "Bans served"]
+	var exp: String = {"races": "after %d races the driver started" % int(c["n"]), "days": "after %d days" % int(c["n"]),
+		"season": "at the end of the season", "never": "never"}[c["expire"]]
+	var ths := PackedStringArray()
+	for t in c["thresholds"]:
+		ths.append("%s at %d" % [t["name"], int(t["at"])])
+	var out := [_table("Licence points", heads, rows, "Points %s, kept %s; they expire %s. Thresholds: %s.%s Licence points never change ratings, standings or results." % [
+		"lost from %d" % int(c["start"]) if c["mode"] == "lose" else "collected from 0", "per series" if per_series else "for the whole league", exp,
+		", ".join(ths) if not ths.is_empty() else "none", " A race ban clears the points once served." if c["ban_clears"] else ""])]
+	var prow := []
+	var ledger := Elo.penalty_ledger()
+	for h in Elo.history:
+		var file := str(h["file"])
+		for p in ledger.get(file, {}).get("penalties", []):
+			if Licence.lp(p) > 0:
+				prow.append([file.get_basename(), Time.get_date_string_from_unix_time(int(h.get("time", 0))), str(p["driver"]),
+					LeagueSettings.label(str(p["cls"])), str(p.get("kind", "")), Licence.lp(p), str(p.get("reason", ""))])
+	prow.reverse()
+	out.append(_table("Penalties with licence points", ["Race", "Date", "Driver", "Class", "Type", "Points", "Reason"], prow))
 	return out
 
 
@@ -1298,7 +1437,6 @@ func _profile_ratings(driver_name: String, rows: Array) -> Dictionary:
 
 
 func _profile_race(rows: Array) -> Dictionary:
-	var POINTS := LeagueSettings.points()
 	var by_class := {}
 	for r in rows:
 		if r["sess"] == "race":
@@ -1324,8 +1462,8 @@ func _profile_race(rows: Array) -> Dictionary:
 				wins += 1
 			if p <= 3:
 				podiums += 1
-			if p <= POINTS.size():
-				points += POINTS[p - 1]
+			var ev: Dictionary = Elo.history[int(r["idx"])]
+			points += LeagueRules.finish_points(LeagueRules.for_season(Elo.season_of(ev), Elo.series_of(ev)), str(cls), p)
 			best = mini(best, p)
 			worst = maxi(worst, p)
 		var mean := total / n

@@ -25,6 +25,7 @@ func _ready() -> void:
 	tmp = OS.get_user_data_dir().path_join("test_tmp")
 	DirAccess.make_dir_recursive_absolute(tmp)
 	_test_settings()
+	_test_rules()
 	_test_traffic_formula()
 	_test_unreadable()
 	_test_data_folder()
@@ -46,6 +47,8 @@ func _ready() -> void:
 		_test_penalties()
 		await _test_season_scenarios()
 		_test_ballast()
+		_test_rules_on_data()
+		_test_licence()
 		await _test_screens()
 		_test_backup_restore()
 	# a script error the run survived is still a bug in the tool
@@ -131,6 +134,187 @@ func _wipe(path: String, keep_root: bool) -> void:
 		DirAccess.remove_absolute(path.path_join(f))
 	if not keep_root:
 		DirAccess.remove_absolute(path)
+
+
+# ---------- championship rule sets (league_rules.gd, 1.2.0) ----------
+func _test_rules() -> void:
+	_section("Championship rules")
+	# the settings used before 1.2.0 become one rule set per series and race-rules row, unchanged
+	var legacy := LeagueRules.all()
+	var keys := legacy.map(func(r): return "%s%d" % [r["series"], int(r["from"])])
+	check(keys == ["mc1", "mc4", "sc1"], "Rule sets made from the old settings: Enduro from 1 and 4, Sprint from 1", str(keys))
+	var mc5 := LeagueRules.for_series("mc", 5)
+	var mc3 := LeagueRules.for_series("Enduro", 3)   # by name too
+	check(int(mc5["from"]) == 4 and float(mc5["race"]["tyre"]) == 1.0 and int(mc3["from"]) == 1 and float(mc3["race"]["tyre"]) == 2.0
+			and LeagueRules.finish_points(mc5, "GT3", 1) == 50 and LeagueRules.finish_points(mc5, "GT3", 41) == 0
+			and int(mc5["ballast"]["classes"]["GT3"]["max"]) == 45 and int(mc5["rounds"]) == 6,
+		"A season gets the rule set in force then (points, ballast, race rules, rounds)")
+	var unk := LeagueRules.for_series("zz", 2)
+	check(unk.has("_fallback") and LeagueRules.finish_points(unk, "GT3", 2) == 47, "A series without rules uses the league's latest points")
+	# points: class tables, qualifying, bonuses, multipliers, drops
+	var rs := LeagueRules.normalized({"points": [25, 18, 15], "class_points": {"LMP3": [10, 8]}, "quali_points": [3, 2, 1],
+		"bonus": {"pole": 1, "fastest": 1, "most_led": 2}, "round_x": {"6": 2.0}, "drop_rounds": 2, "drop_after": 3})
+	check(LeagueRules.finish_points(rs, "GT3", 2) == 18 and LeagueRules.finish_points(rs, "LMP3", 2) == 8 and LeagueRules.finish_points(rs, "LMP3", 3) == 0
+			and LeagueRules.quali_points(rs, 1) == 3 and LeagueRules.round_factor(rs, 6) == 2.0 and LeagueRules.round_factor(rs, 5) == 1.0
+			and LeagueRules.max_round_points(rs, "GT3", 6) == 64 and LeagueRules.max_round_points(rs, "GT3", 2) == 32,
+		"Points: class tables, qualifying points, bonuses and a double-points round")
+	check(LeagueRules.drops_for(rs, 3) == 0 and LeagueRules.drops_for(rs, 4) == 2 and LeagueRules.drops_for(LeagueRules.normalized({"drop_rounds": 2}), 2) == 0,
+		"Dropped rounds start after the set round, never more than the rounds run")
+	# tie-break: any order of fields
+	var a := {"points": 80, "wins": 1, "p2": 2, "places": {"1": 1, "2": 2, "4": 1}, "poles": 0, "dnfs": 2, "races": 5,
+		"by_round": [{"pos": 1}, {"pos": 6}]}
+	var b := {"points": 80, "wins": 1, "p2": 2, "places": {"1": 1, "2": 2, "4": 0}, "poles": 3, "dnfs": 0, "races": 6,
+		"by_round": [{"pos": 2}, {"pos": 3}]}
+	check(LeagueRules.ahead(a, b, ["wins", "p2", "p4"]) and LeagueRules.ahead(b, a, ["wins", "poles"]) and LeagueRules.ahead(b, a, ["dnfs"])
+			and LeagueRules.ahead(b, a, ["races"]) and LeagueRules.ahead(b, a, ["last"]) and not LeagueRules.ahead(a, b, ["wins"])
+			and not LeagueRules.ahead(b, a, ["wins"]) and LeagueRules.ahead({"points": 81}, b, []),
+		"Tie-break follows the rule set's order (wins, places, poles, retirements, races, latest result)")
+	check(LeagueRules.tie_text(LeagueRules.normalized({"tie": ["wins", "p2", "poles"]})) == "Ties: wins, then 2nd places, then poles.", "Tie-break in words")
+	# ballast: added up / latest only / what a retirement does / min and max
+	var bl := LeagueRules.normalized({"ballast": {"mode": "added", "dnf": "last", "classes": {"GT3": {"table": [15, 10, 5, 0, -5], "min": -10, "max": 40}}}})
+	var bl_cl := LeagueRules.normalized({"ballast": {"mode": "last", "dnf": "classified", "classes": {"GT3": {"table": [30, 20, 10, 0]}}}})
+	var bl_no := LeagueRules.normalized({"ballast": {"dnf": "none", "classes": {"GT3": {"table": [15, 10, 5, 0, -5]}}}})
+	check(SuccessBallast.table_value(bl, "GT3", 2, "Finished Normally") == 10 and SuccessBallast.table_value(bl, "GT3", 9, "Finished Normally") == -5
+			and SuccessBallast.table_value(bl, "GT3", 1, "DNF") == -5 and SuccessBallast.table_value(bl_cl, "GT3", 2, "DNF") == 20
+			and SuccessBallast.table_value(bl_no, "GT3", 1, "DNF") == null and SuccessBallast.table_value(bl, "GT3", 1, "DQ") == null
+			and SuccessBallast.table_value(bl, "LMP3", 1, "Finished Normally") == null
+			and SuccessBallast._clamp(-30, "GT3", bl) == -10 and SuccessBallast._clamp(55, "GT3", bl) == 40,
+		"Ballast table: retirement as last line, as classified or no change; DQ no change; min and max")
+	# presets fill a complete rule set
+	var f1 := LeagueRules.from_preset("Endurance (points x2 in the final)", "mc", 7)
+	check(str(f1["series"]) == "mc" and int(f1["from"]) == 7 and LeagueRules.round_factor(f1, 6) == 2.0 and int(f1["min_pct"]) == 70
+			and int(f1["bonus"]["pole"]) == 1 and not f1.has("round_x_final"),
+		"Presets give a complete rule set for a series and season")
+
+
+# Scoring a real season under very different rules: every driver's total adds up from their rounds.
+# Licence points on fake penalties over the imported races: thresholds, a ban served at the
+# driver's next race, points cleared, expiry after N races; off = nothing listed.
+func _test_licence() -> void:
+	_section("Licence points")
+	var races := []
+	for h in Elo.history:
+		for c in h["changes"]:
+			if c["sess"] == "race":
+				races.append(h)
+				break
+	if races.size() < 4:
+		_skip("licence points", "needs four rated races")
+		return
+	# a driver who started the first race and at least two later ones
+	var d := ""
+	for c in races[0]["changes"]:
+		if c["sess"] != "race":
+			continue
+		var n := Elo.resolve(str(c["driver"]))
+		var later := 0
+		for h in races.slice(1):
+			for c2 in h["changes"]:
+				if c2["sess"] == "race" and Elo.resolve(str(c2["driver"])) == n:
+					later += 1
+					break
+		if later >= 3:
+			d = n
+			break
+	if d == "":
+		_skip("licence points", "no driver in four races")
+		return
+	var before_settings := LeagueSettings.all()
+	var before_ledger := Elo.penalty_ledger()
+	var f0 := str(races[0]["file"])
+	var ledger := {f0: {"ids": [], "penalties": [
+		{"id": "t1", "cls": "x", "driver": d, "type": "none", "value": 0, "kind": "Warning only", "lp": 7, "at": 0},
+		{"id": "t2", "cls": "x", "driver": d, "type": "none", "value": 0, "kind": "Warning only", "lp": 3, "at": 0}]}}
+	Elo._save_penalty_ledger(ledger)
+	Elo.penalty_rev += 1
+	check(Licence.state()["drivers"].is_empty() or not Licence.on(), "licence off: nothing flagged")
+	var vals := LeagueSettings.all().duplicate(true)
+	vals["licence"] = {"enabled": true, "mode": "collect", "start": 12, "scope": "league", "expire": "never", "n": 6,
+		"thresholds": [{"at": 6, "name": "Warning", "action": "warning"}, {"at": 9, "name": "Qualifying ban", "action": "quali_ban"},
+			{"at": 12, "name": "Race ban", "action": "race_ban"}], "ban_clears": true}
+	LeagueSettings.save_all(vals)
+	var r: Dictionary = Licence.compute()["drivers"].get(d, {})
+	# 10 points at race 1 -> qualifying ban, served at the next race (league scope)
+	check(int(r.get("pts", -1)) == 10, "points add up", str(r.get("pts")))
+	check(r.get("pending", [1]).is_empty() and r.get("bans", []).size() == 1 and r["bans"][0]["action"] == "quali_ban", "qualifying ban served at the next race", str(r.get("bans")))
+	check(str(r.get("level", "")) == "Qualifying ban", "level reached", str(r.get("level")))
+	var pv := Licence.preview(d, "", 2)
+	check(int(pv["to"]) == 12 and pv["crossed"].size() == 1 and pv["crossed"][0]["action"] == "race_ban", "preview names the race ban", str(pv))
+	# 12 -> race ban; it clears the points once served
+	ledger[f0]["penalties"][1]["lp"] = 5
+	Elo._save_penalty_ledger(ledger)
+	Elo.penalty_rev += 1
+	r = Licence.compute()["drivers"].get(d, {})
+	check(int(r.get("pts", -1)) == 0 and r["bans"].size() == 1 and r["bans"][0]["action"] == "race_ban", "race ban (not also a qualifying ban) clears the points", str(r.get("bans")))
+	# lose mode: start 12, ban at 3 left
+	vals["licence"]["mode"] = "lose"
+	vals["licence"]["thresholds"] = [{"at": 3, "name": "Race ban", "action": "race_ban"}]
+	vals["licence"]["ban_clears"] = false
+	LeagueSettings.save_all(vals)
+	r = Licence.compute()["drivers"].get(d, {})
+	check(int(r.get("shown", -1)) == 0 and r["bans"].size() == 1, "lose mode counts down", str(r.get("shown")))
+	# expiry after 1 race the driver started
+	vals["licence"]["mode"] = "collect"
+	vals["licence"]["expire"] = "races"
+	vals["licence"]["n"] = 1
+	vals["licence"]["thresholds"] = []
+	LeagueSettings.save_all(vals)
+	r = Licence.compute()["drivers"].get(d, {})
+	check(int(r.get("pts", -1)) == 0, "points expire after N races started", str(r.get("pts")))
+	# a "none" penalty leaves the result alone
+	var o := ["a", "b", "c"]
+	var st := {"a": {"laps": 5, "time": 100.0, "status": "Finished"}, "b": {"laps": 5, "time": 101.0, "status": "Finished"}, "c": {"laps": 5, "time": 102.0, "status": "Finished"}}
+	var po := Elo.penalised_order(o, st, [{"driver": "a", "type": "none", "value": 0}])
+	check(po["order"] == o and po["skipped"].is_empty(), "no race penalty: order unchanged, not skipped")
+	LeagueSettings.save_all(before_settings)
+	Elo._save_penalty_ledger(before_ledger)
+	Elo.penalty_rev += 1
+
+
+func _test_rules_on_data() -> void:
+	_section("Championship rules on the league data")
+	var seasons := Elo.seasons()
+	if seasons.is_empty():
+		return
+	var season := str(seasons.back())
+	var before := LeagueSettings.all()
+	var vals := LeagueSettings.all().duplicate(true)
+	var sets := []
+	for rs in LeagueRules.all():
+		var c: Dictionary = (rs as Dictionary).duplicate(true)
+		c.erase("_fallback")
+		c["points"] = [25, 18, 15, 12, 10, 8, 6, 4, 2, 1]
+		c["bonus"] = {"pole": 2, "fastest": 1, "led": 0, "most_led": 0, "finish": 1}
+		c["round_x"] = {"2": 2.0}
+		c["min_pct"] = 75
+		c["dnf_scores"] = false
+		c["drop_rounds"] = 0
+		c["ballast"]["mode"] = "last"
+		sets.append(c)
+	vals["rule_sets"] = sets
+	LeagueSettings.save_all(vals)
+	var sp := Reports.season_points(season)
+	var sums_ok := not sp.is_empty()
+	var bonus_seen := false
+	for k in sp:
+		for d in sp[k]["drivers"]:
+			var e: Dictionary = sp[k]["drivers"][d]
+			var sum := 0
+			for r in e["by_round"]:
+				sum += int(r["pts"])
+				if int(r["pos"]) > 10 and int(r["pts"]) > 0:
+					bonus_seen = true   # outside the points but a bonus (finishing, fastest lap, pole)
+			sums_ok = sums_ok and sum == int(e["total"]) and int(e["dropped"]) == 0 and int(e["points"]) == sum
+	LeagueSettings.save_all(before)
+	var back := Reports.season_points(season)
+	var leader := ""
+	for k in back:
+		var names: Array = back[k]["drivers"].keys()
+		names.sort_custom(func(x, y): return Reports.standing_ahead(back[k]["drivers"][x], back[k]["drivers"][y], back[k]["rules"]["tie"]))
+		leader = names[0]
+		break
+	check(sums_ok and bonus_seen and leader != "", "Another league's rules on %s: totals add up round by round, bonuses count" % season)
+	check(int(back.values()[0]["rules"]["drop_rounds"]) == 1, "Back to the league's own rules afterwards")
 
 
 # ---------- tests that need no data ----------
@@ -1106,6 +1290,55 @@ func _test_season_scenarios() -> void:
 	var rows := [mk.call("A", 50), mk.call("B", 47)]
 	var cl := SeasonScenarios.clinch_next(rows, 2, 6, pts)
 	check(int(cl["place"]) == 4, "Clinch maths: leader needs P4 or better next round (level on points, more wins)", "got P%d" % int(cl["place"]))
+	# a rating is settled after Elo.SETTLED_RACES races in the class: the first race counts 0 before it
+	var ev_first: Dictionary = {}
+	var c_first: Dictionary = {}
+	for ev in Elo.history:   # the first race (the first event can be a qualifying)
+		for c in ev["changes"]:
+			if c["sess"] == "race":
+				ev_first = ev
+				c_first = c
+				break
+		if not c_first.is_empty():
+			break
+	var last_n := -1
+	if not c_first.is_empty():
+		for ev in Elo.history:
+			for c in ev["changes"]:
+				if c["sess"] == "race" and c["driver"] == c_first["driver"] and c["cls"] == c_first["cls"]:
+					last_n = Elo.races_before(str(ev["file"]), str(c["driver"]), str(c["cls"]))
+	check(not c_first.is_empty() and Elo.races_before(str(ev_first["file"]), str(c_first["driver"]), str(c_first["cls"])) == 0 \
+			and not Elo.settled(str(ev_first["file"]), str(c_first["driver"]), str(c_first["cls"])) and last_n >= 0,
+		"Settled rating: races before an event, per class", "last %d" % last_n)
+	# new class rating seeded from another class (1.1.9): START + 50% of the distance, from the class
+	# with the most duels (at least Elo.SEED_MIN_DUELS); the other session of the same class wins
+	var share := float(LeagueSettings.get_value("class_seed")) / 100.0
+	Elo.ratings["Seed Probe|GT3|race"] = {"r": 1800.0, "d": 200}
+	Elo.ratings["Seed Probe|LMP2_ELMS|race"] = {"r": 1300.0, "d": 40}   # too few duels to count
+	var seeded: Dictionary = Elo._entry("Seed Probe|LMP3|race").duplicate()
+	var via_other: Dictionary = Elo._entry("Seed Probe|LMP3|quali").duplicate()   # from LMP3 race, not GT3 quali
+	Elo.ratings["Seed Probe|Hyper|race"] = {"r": 1500.0, "d": 0}
+	for k in ["Seed Probe|GT3|race", "Seed Probe|LMP2_ELMS|race", "Seed Probe|LMP3|race", "Seed Probe|LMP3|quali", "Seed Probe|Hyper|race"]:
+		Elo.ratings.erase(k)
+	var fresh: Dictionary = Elo._entry("Seed Probe|LMP3|race").duplicate()
+	Elo.ratings.erase("Seed Probe|LMP3|race")
+	check(is_equal_approx(float(seeded["r"]), Elo.START + share * 300.0) and str(seeded.get("seed", "")) == "GT3" \
+			and is_equal_approx(float(via_other["r"]), float(seeded["r"])) and is_equal_approx(float(fresh["r"]), Elo.START) \
+			and is_nan(Predict.cross_class_pace("Seed Probe", "LMP3")),
+		"New class rating starts from part of another class's rating", "%s / %s / %s" % [seeded, via_other, fresh])
+	# saving a forecast for a race that already has one waiting (1.1.10): found for the same class,
+	# series, track and kind only, and removable
+	var res_fc := {"rows": [{"name": "A", "win": 0.5, "podium": 0.9, "top10": 1.0, "exp_pos": 1.5}], "track": {"course": "Probe Ring"}}
+	var p1 := Predict.save_forecast(res_fc, "ProbeCls", "Sprint", 1, int(Time.get_unix_time_from_system()) - 60)
+	var p2 := Predict.save_forecast(res_fc, "ProbeCls", "Sprint", 0, int(Time.get_unix_time_from_system()) - 30)
+	var same := Predict.pending_forecasts("ProbeCls", "Sprint", "Probe Ring", 1)
+	var other_track := Predict.pending_forecasts("ProbeCls", "Sprint", "Elsewhere", 1)
+	var other_series := Predict.pending_forecasts("ProbeCls", "Enduro", "Probe Ring", 1)
+	for fc in Predict.pending_forecasts("ProbeCls", "Sprint", "", 0) + same:
+		Predict.delete_forecast(fc)
+	check(p1 != "" and p2 != "" and same.size() == 1 and other_track.is_empty() and other_series.is_empty() \
+			and Predict.pending_forecasts("ProbeCls", "Sprint", "", 1).is_empty() and not FileAccess.file_exists(p1) and not FileAccess.file_exists(p2),
+		"Saved forecast waiting for the same race: found per class, series, track and kind; replaced", "%d / %d / %d" % [same.size(), other_track.size(), other_series.size()])
 	# standings countback (league rules): points, wins, 2nd places, 3rd places, poles
 	var tsa := {"points": 100, "wins": 2, "p2": 1, "p3": 3, "poles": 0}
 	var tsb := {"points": 100, "wins": 2, "p2": 1, "p3": 1, "poles": 4}

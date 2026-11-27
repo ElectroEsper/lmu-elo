@@ -38,6 +38,7 @@ var _last_stops_on := false
 var _last_results := []   # [{"cls", "res"}] of the forecast on screen, for "Save for the record"
 var _last_mode := 0
 var save_btn := Button.new()
+var replace_dialog := ConfirmationDialog.new()   # "Save for the record" when this race already has one
 var mode_pick := OptionButton.new()
 var track_pick := OptionButton.new()
 var minutes_spin := SpinBox.new()
@@ -241,6 +242,15 @@ func _ready() -> void:
 	save_btn.tooltip_text = "Keep this forecast. Once the race's results are imported it is scored in Reports > Forecast record (did the favourite win, podium hits, position error)."
 	save_btn.disabled = true
 	save_btn.pressed.connect(_save_forecast)
+	replace_dialog.title = "Forecast already saved"
+	replace_dialog.ok_button_text = "Replace"
+	replace_dialog.add_button("Keep both", true, "keep")
+	replace_dialog.confirmed.connect(func(): _write_forecast(true))
+	replace_dialog.custom_action.connect(func(a):
+		if a == "keep":
+			replace_dialog.hide()
+			_write_forecast(false))
+	add_child(replace_dialog)
 	var graphic := _btn("Make the graphic →", func():
 		if shell != null:
 			shell.show_view("graphics")
@@ -815,13 +825,41 @@ func _run() -> void:
 func _save_forecast() -> void:
 	if _last_results.is_empty():
 		return
+	# a forecast already saved for this race (not run yet): replace it, or keep both
+	_replacing = []
+	for entry in _last_results:
+		var course := str(entry["res"].get("track", {}).get("course", ""))
+		_replacing.append_array(Predict.pending_forecasts(str(entry["cls"]), _current_series(), course, _last_mode))
+	if _replacing.is_empty():
+		_write_forecast(false)
+		return
+	var when := Time.get_datetime_string_from_unix_time(int(_replacing[-1]["made_at"]) \
+		+ int(Time.get_time_zone_from_system().get("bias", 0)) * 60, true).left(16)
+	var classes := []
+	for fc in _replacing:
+		if not classes.has(LeagueSettings.label(str(fc["class"]))):
+			classes.append(LeagueSettings.label(str(fc["class"])))
+	replace_dialog.dialog_text = "A forecast for this race is already saved (%s, %s, saved %s).\n\nReplace it with this one? Only the newest forecast for a race counts in the Forecast record either way." % [
+		", ".join(PackedStringArray(classes)), str(_replacing[-1].get("course", "")), when]
+	replace_dialog.popup_centered()
+
+
+var _replacing := []   # saved forecasts for the same race, found by _save_forecast
+
+
+func _write_forecast(replace: bool) -> void:
+	if replace:
+		for fc in _replacing:
+			Predict.delete_forecast(fc)
 	var n := 0
 	var made := int(Time.get_unix_time_from_system())   # one time for every class: they stay one forecast
 	for entry in _last_results:
 		if Predict.save_forecast(entry["res"], entry["cls"], _current_series(), _last_mode, made) != "":
 			n += 1
 	save_btn.disabled = true   # once per forecast
-	notice.emit(("Saved the forecast (%d classes). " % n if n > 1 else "Saved the forecast. ") + "It is scored in Reports > Forecast record, class by class, once the race's results are imported.")
+	notice.emit(("Replaced the earlier forecast. " if replace else "") + ("Saved the forecast (%d classes). " % n if n > 1 else "Saved the forecast. ") \
+		+ "It is scored in Reports > Forecast record, class by class, once the race's results are imported.")
+	_replacing = []
 
 
 # Column titles and widths; with several classes an "Overall" column is added.

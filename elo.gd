@@ -30,6 +30,7 @@ var processed := {}   # file sha256 -> file name
 # Session content id -> file name. Catches the same event arriving as another file: a renamed
 # copy, or another player's log of the same race (different bytes, clocks a few seconds apart).
 var sessions_seen := {}
+var penalty_rev := 0   # goes up when penalties change (Licence caches by it)
 var history := []     # per event: {"file", "time", "changes": [...], "stats": {...}}
 var aliases := {}     # "John P" -> "John Peters"
 var revision := 0     # goes up on every save, so caches elsewhere know the data changed
@@ -133,6 +134,40 @@ static func _cap_word(w: String) -> String:
 	return out
 
 
+# ---------- races before an event ----------
+# A rating needs a few races in a class to mean much: before that it is still finding its level
+# (a driver new to a class starts there from scratch, whatever they rate in another class). The
+# season's Underdog and the race recap's Biggest surprise only judge a race on a settled rating.
+const SETTLED_RACES := 5
+var _prior := {}          # "file|driver|cls" -> races the driver had in that class before that event
+var _prior_sig := ""
+
+
+func races_before(file: String, driver: String, cls: String) -> int:
+	var sig := "%d|%s" % [history.size(), str(history.back()["file"]) if not history.is_empty() else ""]
+	if sig != _prior_sig:
+		_prior.clear()
+		var count := {}
+		for ev in history:
+			var seen := {}
+			for c in ev["changes"]:
+				if c["sess"] != "race":
+					continue
+				var dk := "%s|%s" % [resolve(str(c["driver"])), c["cls"]]
+				if seen.has(dk):
+					continue
+				seen[dk] = true
+				_prior["%s|%s" % [ev["file"], dk]] = int(count.get(dk, 0))
+			for dk in seen:
+				count[dk] = int(count.get(dk, 0)) + 1
+		_prior_sig = sig
+	return int(_prior.get("%s|%s|%s" % [file, resolve(driver), cls], 0))
+
+
+func settled(file: String, driver: String, cls: String) -> bool:
+	return races_before(file, driver, cls) >= SETTLED_RACES
+
+
 # ---------- Elo core ----------
 func _key(driver: String, cls: String, sess: String) -> String:
 	return "%s|%s|%s" % [driver, cls, sess]
@@ -141,15 +176,39 @@ func _key(driver: String, cls: String, sess: String) -> String:
 # A new rating starts at START, or, when the driver already has a rating for the other session
 # of the same class (race for a first quali, quali for a first race), from that rating: someone
 # rated in races is not a complete unknown in qualifying. From then on each moves on its own.
+# Otherwise, new to the class but rated in another one (Settings > Driver ranks, "class_seed"):
+# START + share x (their rating there - START), from the class where they have the most duels
+# (at least SEED_MIN_DUELS). Partial, not one-to-one: a driver can suit one class better than
+# another. Measured on the league (21 class switches, 1.1.9): drivers settle at about 60-70% of
+# their old distance from 1500; head-to-head log-loss of switchers' first 5 races 0.620 -> 0.609
+# at 40-60%, worse again at 80%. The new rating still moves at the starting K.
+const SEED_MIN_DUELS := 60.0   # about 3-4 races in the other class
+
+
 func _entry(k: String) -> Dictionary:
 	if not ratings.has(k):
 		var parts := k.rsplit("|", true, 2)
 		var start := START
+		var seed_from := ""
 		if parts.size() == 3:
 			var other := "%s|%s|%s" % [parts[0], parts[1], "race" if parts[2] == "quali" else "quali"]
 			if ratings.has(other):
 				start = float(ratings[other]["r"])
+				seed_from = str(ratings[other].get("seed", ""))
+			else:
+				var share := clampf(float(LeagueSettings.get_value("class_seed")) / 100.0, 0.0, 1.0)
+				if share > 0.0:
+					var best_d := SEED_MIN_DUELS - 0.001
+					for k2 in ratings:
+						var p2: PackedStringArray = str(k2).rsplit("|", true, 2)
+						if p2.size() == 3 and p2[0] == parts[0] and p2[2] == parts[2] and p2[1] != parts[1] \
+								and float(ratings[k2]["d"]) > best_d:
+							best_d = float(ratings[k2]["d"])
+							start = START + share * (float(ratings[k2]["r"]) - START)
+							seed_from = p2[1]
 		ratings[k] = {"r": start, "d": 0}
+		if seed_from != "":
+			ratings[k]["seed"] = seed_from   # started from that class's rating
 	return ratings[k]
 
 
@@ -679,6 +738,7 @@ func _name_time(file_name: String) -> int:
 # event was saved). Ratings are backed up first, and nothing is touched if no events exist.
 # Returns {"count": int, "first": String, "last": String, "undated": PackedStringArray}
 func rebuild_all() -> Dictionary:
+	penalty_rev += 1
 	var events := []   # {"time": int, "draft": Dictionary}
 	var undated := PackedStringArray()
 	for f in DirAccess.get_files_at(AppPaths.file("events")):
@@ -726,8 +786,9 @@ func rebuild_all() -> Dictionary:
 # ("orders_original", "stats_original") and the list of penalties; its "orders" / "stats" hold the
 # result with the penalties applied, so every rebuild (and so ratings, ranks, standings, grades and
 # reports) uses the corrected result. Lap data is not touched: a penalty does not change pace.
-# Penalty: {"id", "cls", "driver" (name as in the result), "type": "time" | "places" | "dsq",
-#           "value" (seconds or places), "reason", "at" (unix time)}
+# Penalty: {"id", "cls", "driver" (name as in the result), "type": "time" | "places" | "dsq" | "none",
+#           "value" (seconds or places), "reason", "at" (unix time), "kind" (the league's penalty
+#           type name, missing before 1.2.1), "lp" (licence points, see licence.gd)}
 
 static func _retired_status(status: Variant) -> bool:
 	var t := str(status).strip_edges().to_lower()
@@ -787,6 +848,8 @@ static func penalised_order(order: Array, stats: Dictionary, pens: Array) -> Dic
 				out.erase(n)
 				out.append(n)
 				dsq[n] = true
+			"none":   # a licence-points-only penalty: the result stays as it is
+				pass
 			_:
 				skipped.append(p)
 	return {"order": out, "dsq": dsq, "skipped": skipped}
@@ -833,6 +896,29 @@ func set_race_penalties(file: String, pens: Array) -> String:
 	_save_penalty_ledger(ledger)
 	rebuild_all()
 	return "; ".join(problems)
+
+
+# Sets a penalty's type name and licence points, nothing else: the race result is unchanged, so
+# no rebuild (Penalties > match past penalties to a type). kind "" = matched to no type.
+func set_penalty_kind(file: String, id: String, kind: String, points: int) -> void:
+	var path := AppPaths.file("events/%s.json" % file)
+	var d = JSON.parse_string(FileAccess.get_file_as_string(path)) if FileAccess.file_exists(path) else null
+	if d is Dictionary:
+		for p in d.get("penalties", []):
+			if str(p["id"]) == id:
+				p["kind"] = kind
+				p["lp"] = points
+		var f := FileAccess.open(path, FileAccess.WRITE)
+		f.store_string(JSON.stringify(d))
+		f.close()
+	var ledger := penalty_ledger()
+	if ledger.has(file):
+		for p in ledger[file].get("penalties", []):
+			if str(p["id"]) == id:
+				p["kind"] = kind
+				p["lp"] = points
+		_save_penalty_ledger(ledger)
+	penalty_rev += 1
 
 
 # ---------- Penalty ledger ----------
@@ -1116,7 +1202,7 @@ func leaderboard(cls: String, sess: String) -> Array:
 	for k in ratings:
 		var parts: PackedStringArray = k.rsplit("|", true, 2)
 		if parts[1] == cls and parts[2] == sess:
-			rows.append({"name": parts[0], "r": ratings[k]["r"], "d": ratings[k]["d"]})
+			rows.append({"name": parts[0], "r": ratings[k]["r"], "d": ratings[k]["d"], "seed": str(ratings[k].get("seed", ""))})
 	rows.sort_custom(func(a, b): return a["r"] > b["r"])
 	return rows
 

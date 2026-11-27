@@ -20,12 +20,13 @@ const REPORTS := [
 	{"name": "Forecast record", "kind": "all", "fn": "forecast_record"},
 	{"name": "Wet weather", "kind": "all", "fn": "wet_weather"},
 	{"name": "Car balance", "kind": "all", "fn": "car_balance", "season": true},
+	{"name": "Licence points", "kind": "all", "fn": "licence_points"},
 	{"name": "Head to head", "kind": "pair", "fn": "head_to_head"},
 ]
 
 # the list on the left, grouped: [group, [report names]]
 const GROUPS := [["RACE", ["Biggest movers", "Upsets", "Event detail"]],
-	["SEASON", ["Standings", "Season recap", "Rookies", "Forecast record"]],
+	["SEASON", ["Standings", "Season recap", "Rookies", "Forecast record", "Licence points"]],
 	["DRIVERS", ["Rating history", "Race vs quali", "Consistency", "Grid vs finish", "Ranks", "Wet weather", "Head to head"]],
 	["CARS", ["Car balance"]]]
 

@@ -28,6 +28,10 @@ const DEFAULTS := {
 	# that really differ, like ELMS-spec and WEC-spec LMP2, stay separate)
 	"class_labels": {"LMP2_ELMS": "LMP2+"},
 	"rating_model": 2,             # rating scale the rank limits above are written for (Elo.RATING_MODEL)
+	# A driver's first rating in a class starts from this share (%) of their rating's distance from
+	# 1500 in their main other class (0 = from 1500, as before 1.1.9). Takes effect on new ratings,
+	# and on every rating with Data > Recompute all. See Elo._entry.
+	"class_seed": 50,
 	# Season championships: each series (from the file name, "s5-sc3" = Sprint) is scored on its
 	# own, and each driver's worst rounds are dropped (a missed round counts as 0 and is dropped first).
 	"drop_rounds": 1,
@@ -54,6 +58,26 @@ const DEFAULTS := {
 	"series_colors": {"mc": "#cdfe02", "sc": "#f4901e"},   # accent of each series' images
 	# rounds in a season, per series (season scenarios: points still to play for)
 	"season_rounds": {"sc": 6, "mc": 6},
+	# Championship rules, one set per series from a season on (Settings > Rules; see
+	# league_rules.gd). [] = made from the settings above (points, drops, ballast, race rules,
+	# rounds), as before 1.2.0; once saved, those older keys are no longer read.
+	"rule_sets": [],
+	# Penalty types (Settings > Penalties & licence): the Penalties screen's type list and its
+	# right-click menu. type: "time" (s) / "places" / "dsq" / "none"; lp = licence points.
+	"penalty_types": [
+		{"name": "5 s time penalty", "type": "time", "value": 5, "lp": 0},
+		{"name": "10 s time penalty", "type": "time", "value": 10, "lp": 0},
+		{"name": "30 s time penalty", "type": "time", "value": 30, "lp": 0},
+		{"name": "Drop 1 place", "type": "places", "value": 1, "lp": 0},
+		{"name": "Drop 3 places", "type": "places", "value": 3, "lp": 0},
+		{"name": "Disqualify", "type": "dsq", "value": 0, "lp": 0},
+	],
+	# Licence points (see licence.gd): collected from 0 or lost from "start"; kept for the whole
+	# league or per series; expire after n races / n days / at the season end / never; thresholds
+	# {"at", "name", "action": warning / quali_ban / race_ban}. Never change any result.
+	"licence": {"enabled": false, "mode": "collect", "start": 12, "scope": "league", "expire": "races", "n": 6,
+		"thresholds": [{"at": 6, "name": "Warning", "action": "warning"}, {"at": 9, "name": "Qualifying ban", "action": "quali_ban"},
+			{"at": 12, "name": "Race ban", "action": "race_ban"}], "ban_clears": true},
 	# rounds still to come: {"series", "season", "round", "course", "weather": dry/mixed/wet, "rain": 0-1}
 	"calendar": [],
 	# team championships: {"season", "series" (code), "cls", "name", "drivers": [two stored names]}
@@ -203,9 +227,9 @@ static func series_code(shown_name: String) -> String:
 	return ""
 
 
-# Rounds in a season of a series (6 when not set).
-static func season_rounds(series: String) -> int:
-	return int(get_value("season_rounds").get(series, 6))
+# Rounds in a season of a series (its rule set, Settings > Rules; season 0 = the latest).
+static func season_rounds(series: String, season := 0) -> int:
+	return int(LeagueRules.for_series(series, season)["rounds"])
 
 
 # The calendar's rounds for a series and season, by round number.
@@ -218,21 +242,15 @@ static func calendar_for(series: String, season: int) -> Array:
 	return out
 
 
-# The rules a race of this series and season ran under: {"fuel", "tyre", "pits", "min_stops"}.
-# season 0 = the series' current rules (its latest row). A series without rules: x1, no stops.
+# The rules a race of this series and season ran under: {"fuel", "tyre", "pits", "min_stops"}
+# (the "race" part of its rule set, Settings > Rules). season 0 = the series' current rules.
 static func rules_for(series: String, season: int) -> Dictionary:
-	var best := {}
-	for r in get_value("race_rules"):
-		if not (r is Dictionary) or str(r.get("series", "")) != series:
-			continue
-		var from := int(r.get("from", 1))
-		if season > 0 and from > season:
-			continue
-		if best.is_empty() or from >= int(best.get("from", 1)):
-			best = r
-	return {"fuel": float(best.get("fuel", 1.0)), "tyre": float(best.get("tyre", 1.0)),
-		"pits": bool(best.get("pits", false)), "min_stops": int(best.get("min_stops", 0)),
-		"known": not best.is_empty()}
+	var rs := LeagueRules.for_series(series, season)
+	if rs.has("_fallback"):   # a series without rules of its own: x1, no stops
+		return {"fuel": 1.0, "tyre": 1.0, "pits": false, "min_stops": 0, "known": false}
+	var r: Dictionary = rs["race"]
+	return {"fuel": float(r["fuel"]), "tyre": float(r["tyre"]), "pits": bool(r["pits"]),
+		"min_stops": int(r["min_stops"]), "known": true}
 
 
 # The accent colour of a series' images (Settings > Graphics), or the league accent.
@@ -242,17 +260,15 @@ static func series_color(series: String) -> Color:
 	return Color.from_string(str(cols.get(series, "")), fallback) if cols.has(series) else fallback
 
 
-# Dropped rounds in force for a championship that has run `rounds` rounds: none until more than
-# "drop_after" rounds are done (and never more than the rounds run).
-static func drops_for(rounds: int) -> int:
-	var drops := maxi(int(get_value("drop_rounds")), 0)
-	if rounds <= maxi(int(get_value("drop_after")), 0) or rounds <= drops:
-		return 0
-	return drops
+# Dropped rounds in force for a championship that has run `rounds` rounds (its rule set's).
+static func drops_for(rounds: int, series := "", season := 0) -> int:
+	return LeagueRules.drops_for(LeagueRules.for_series(series, season), rounds)
 
 
-static func points() -> Array:
+# Points for P1, P2... of a series' rule set (season 0 = the latest), for a class.
+static func points(series := "", season := 0, cls := "") -> Array:
+	var rs := LeagueRules.for_series(series, season)
 	var out := []
-	for p in get_value("points"):
+	for p in LeagueRules._for_class(rs["class_points"], cls, rs["points"]):
 		out.append(int(p))
 	return out
