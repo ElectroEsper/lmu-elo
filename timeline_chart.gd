@@ -22,8 +22,11 @@ func _draw() -> void:
 		return
 	var s := px
 	var fs := int(22 * s)
-	var name_w := 250.0 * s           # room for the names at the end of the lines
-	var left := 64.0 * s
+	var small := size.x < 620.0 * s   # half an image wide: surnames in smaller type
+	if small:
+		fs = int(17 * s)
+	var name_w := (250.0 if not small else 138.0) * s           # room for the names at the end of the lines
+	var left := (64.0 if not small else 46.0) * s
 	var bottom := 44.0 * s
 	var top := 14.0 * s
 	var w := size.x - left - name_w
@@ -47,7 +50,7 @@ func _draw() -> void:
 		v += step
 	for i in n:
 		var p: Vector2 = xy.call(i, 0.0)
-		var label := "R%d" % (i + 1)
+		var label := ("R%d" if w / maxf(n - 1, 1) > 34.0 * s else "%d") % (i + 1)
 		draw_string(font, Vector2(p.x - 40 * s, size.y - 10 * s), label, HORIZONTAL_ALIGNMENT_CENTER, 80 * s, fs, muted if i != mark else mark_color)
 	# the turning point
 	if mark >= 0 and mark < n:
@@ -77,5 +80,6 @@ func _draw() -> void:
 		ends[i][0] = maxf(ends[i][0], ends[i - 1][0] + min_gap)
 	for e in ends:
 		var l: Dictionary = lines[e[1]]
-		var txt := "%s  %d" % [l["name"], int((l["points"] as Array).back())]
+		var parts := str(l["name"]).split(" ", false)
+		var txt := "%s  %d" % [parts[-1] if small and parts.size() > 1 else str(l["name"]), int((l["points"] as Array).back())]
 		draw_string(bold if e[1] == 0 else font, Vector2(e[2] + 16 * s, e[0] + fs * 0.35), txt, HORIZONTAL_ALIGNMENT_LEFT, name_w - 20 * s, fs, l["color"])

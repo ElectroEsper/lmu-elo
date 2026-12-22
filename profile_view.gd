@@ -89,15 +89,9 @@ func _on_pick(_index: int) -> void:
 	_show()
 
 
-func _clear(container: Node) -> void:
-	for c in container.get_children():
-		container.remove_child(c)
-		c.queue_free()
-
-
 func _message(text: String) -> void:
 	shown = []
-	_clear(out_tabs)
+	Ui.clear(out_tabs)
 	var l := Label.new()
 	l.text = text
 	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -113,7 +107,7 @@ func _show() -> void:
 	var keep := out_tabs.current_tab
 	var tables := Reports.driver_profile(_picked())
 	shown = tables
-	_clear(out_tabs)
+	Ui.clear(out_tabs)
 	# tables that belong together share a tab, one above the other (TAB_OF); the rest get their own
 	var by_tab := {}
 	var order := []

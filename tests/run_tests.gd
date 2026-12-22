@@ -25,9 +25,15 @@ func _ready() -> void:
 	tmp = OS.get_user_data_dir().path_join("test_tmp")
 	DirAccess.make_dir_recursive_absolute(tmp)
 	_test_settings()
+	_test_custom_graphics()
+	_test_repeated_training()
+	_test_graphic_layout()
+	_test_github()
+	_test_rain_swing()
 	_test_rules()
 	_test_traffic_formula()
 	_test_unreadable()
+	_test_practice_track()
 	_test_data_folder()
 	_test_menu_order()
 	var files := _league_files()
@@ -49,6 +55,9 @@ func _ready() -> void:
 		_test_ballast()
 		_test_rules_on_data()
 		_test_licence()
+		_test_race_graphics()
+		_test_import_overview()
+		_test_overlay_data()
 		await _test_screens()
 		_test_backup_restore()
 	# a script error the run survived is still a bug in the tool
@@ -190,6 +199,229 @@ func _test_rules() -> void:
 # Scoring a real season under very different rules: every driver's total adds up from their rounds.
 # Licence points on fake penalties over the imported races: thresholds, a ban served at the
 # driver's next race, points cleared, expiry after N races; off = nothing listed.
+# Custom graphics and the Customise panel: edits written under the right graphic, safe file names,
+# what a reset keeps, and looks-only settings leaving computed results alone.
+func _test_custom_graphics() -> void:
+	_section("Custom graphics and settings")
+	var before := LeagueSettings.all()
+	var rev := LeagueSettings.revision
+	LeagueSettings.save_keys({"brand_accent": "#112233", "custom_graphics": []})
+	check(LeagueSettings.revision == rev, "Changing only the look of the images keeps computed results")
+	LeagueSettings.save_keys({"grade_min_sessions": int(before["grade_min_sessions"]) + 1})
+	check(LeagueSettings.revision == rev + 1, "Changing a league rule does not")
+	var cu := GraphicCustomise.new()
+	add_child(cu)
+	cu.open("standings")
+	cu.title_edit.text = "My title"
+	cu._changed()
+	cu.open("teams")   # straight away, before the edit was written
+	var saved: Dictionary = LeagueSettings.get_value("graphic_custom")
+	check(str(saved.get("standings", {}).get("title", "")) == "My title" and not saved.has("teams") and cu.title_edit.text == "",
+		"Switching graphic straight after an edit keeps it, under the graphic it was made for")
+	cu.free()
+	var id := GraphicBuilder.create()
+	var id2 := GraphicBuilder.create()
+	check(id != id2, "Two custom graphics made in the same second get their own ids")
+	var bu := GraphicBuilder.new()
+	bu.season_now = func(): return ""
+	bu.courses = func(): return ["Monza"]
+	add_child(bu)
+	bu.open("custom:" + id)
+	for n in GraphicBuilder.NEW_BLOCKS:
+		bu._add_block((n[1] as Dictionary).duplicate(true))
+	bu.open("custom:" + id2)
+	check((CustomGraphic.find(id)["blocks"] as Array).size() == 1 + GraphicBuilder.NEW_BLOCKS.size() and (CustomGraphic.find(id2)["blocks"] as Array).size() == 1,
+		"Every block type can be added; opening another graphic saves the first one only")
+	bu.free()
+	LeagueSettings.save_keys({"graphic_custom": {"custom:" + id: {"title": "x"}, "standings": {"title": "y"}}, "graphic_presets": {"custom:" + id: {"p": {}}}})
+	GraphicCustomise.forget("custom:" + id)
+	check(LeagueSettings.get_value("graphic_custom") == {"standings": {"title": "y"}} and (LeagueSettings.get_value("graphic_presets") as Dictionary).is_empty(),
+		"A deleted custom graphic takes its texts and presets with it")
+	LeagueSettings.save_keys({"event_names": {"a": "Night race"}})
+	LeagueSettings.reset()
+	check(CustomGraphic.all().size() == 2 and LeagueSettings.get_value("event_names") == {"a": "Night race"} and int(LeagueSettings.get_value("grade_min_sessions")) == int(LeagueSettings.DEFAULTS["grade_min_sessions"]),
+		"Reset to defaults keeps custom graphics and event names")
+	check(absf(float(CustomGraphic.num("1:23.500")) - 83.5) < 1e-6 and CustomGraphic.num("+2.5 %") == 2.5 and CustomGraphic.num("Ann: B") == null,
+		"Custom graphic tables sort lap times and plain numbers")
+	check(CustomGraphic.import_json('{"grid_ledger_graphic": 1, "graphic": {"name": "no blocks"}}') == "", "A template without blocks is refused")
+	LeagueSettings.save_all(before)
+
+
+# The GitHub upload's own rules (the requests themselves: checked against a stand-in server).
+func _test_github() -> void:
+	_section("GitHub upload")
+	check(GithubUpload.clean_repo("https://github.com/Me/oofs-overlays.git") == "Me/oofs-overlays" and GithubUpload.clean_repo(" Me/x/ ") == "Me/x" and GithubUpload.clean_repo("oofs") == "" and GithubUpload.clean_repo("a/b?c") == "", "A repository can be typed or pasted")
+	check(GithubUpload.site("Me/Over", "overlay.html") == "https://me.github.io/Over/overlay.html" and GithubUpload.site("Me/me.github.io") == "https://me.github.io/", "The site's address")
+	check(GithubUpload.blob_sha("hello\n".to_utf8_buffer()) == "ce013625030ba8dba906f756967f9e9ca394464a" and GithubUpload.blob_sha(PackedByteArray()) == "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391", "Files are recognised by git's own names")
+	var keep := GithubUpload.store
+	GithubUpload.store = "user://private/github_test.cfg"
+	GithubUpload.save_connection("Me/x", "secret-token-value", false)
+	var raw := FileAccess.get_file_as_bytes(GithubUpload.store).get_string_from_ascii()
+	var c := GithubUpload.connection()
+	check(c.get("token", "") == "secret-token-value" and c["auto"] == false and not raw.contains("secret-token"), "The token is kept, but not in plain text")
+	GithubUpload.disconnect_repo()
+	check(GithubUpload.connection().is_empty(), "Disconnecting removes it")
+	GithubUpload.store = keep
+	check(AppPaths.GODOT_DIRS.has("private") and not AppPaths.file("x").contains("private"), "It is outside the data folder and its backups")
+
+
+# Blocks side by side, the rows that fit, and every list of data a graphic offers.
+func _test_graphic_layout() -> void:
+	_section("Graphics layout")
+	var w := func(x: String) -> Dictionary: return {"width": x}
+	check(GraphicCard.block_rows([w.call("half"), w.call("half"), w.call("full"), w.call("third"), w.call("wide"), w.call("half"), w.call("wide")]) == [[0, 1], [2], [3, 4], [5], [6]],
+		"Blocks share a row while they fit")
+	check(GraphicParts._fit_rows([5, 17], 0, 30) == [5, 17] and GraphicParts._fit_rows([5, 17], 0, 15) == [5, 10] and GraphicParts._fit_rows([5, 17], 3, 30) == [3, 3], "Too many cars for the image: the longest class is shortened")
+	var ok := true
+	for k in ["standings", "result", "grid", "h2h", "rounds", "driver", "story", "ranks", "recap"]:
+		var it := GraphicCustomise.items(k)
+		ok = ok and (it["default"] as Array).all(func(id): return it["names"].has(id))
+	for n in GraphicBuilder.NEW_BLOCKS:
+		var p := GraphicBuilder.picks(str(n[1]["type"]))
+		ok = ok and CustomGraphic.NAMES.has(n[1]["type"]) and (p.is_empty() or (p[1] as Array).all(func(id): return p[0].has(id)))
+	for id in RaceGraphics.RESULT_ITEMS:
+		ok = ok and GraphicParts.COLS.has(id)
+	check(ok, "Every data list names what it offers, usual picks included")
+	check(GraphicParts.short_name("Guillermo Paret") == "G. Paret" and GraphicParts.short_name("P Thomas") == "P Thomas", "Short names")
+	var g := {"blocks": GraphicBuilder.NEW_BLOCKS.map(func(n): return (n[1] as Dictionary).duplicate(true))}
+	var sp := CustomGraphic.spec(g, "")
+	check((sp["blocks"] as Array).size() == GraphicBuilder.NEW_BLOCKS.size(), "With no results yet every block says so instead of failing")
+
+
+# What the overlays publish: the standings as they are, and nothing private.
+func _test_overlay_data() -> void:
+	_section("Overlay data")
+	var champs := OverlayPack.championships()
+	if champs.is_empty():
+		_skip("overlay data", "no championship")
+		return
+	var ok := true
+	var ids := {}
+	for c in champs:
+		var names := RaceGraphics.standing_names(c["season"], c["key"])
+		ok = ok and names.size() == (c["drivers"] as Array).size()
+		for i in names.size():
+			var d: Dictionary = c["drivers"][i]
+			ok = ok and d["name"] == Elo.pretty(names[i]) and (d["races"] as Array).size() == (c["rounds"] as Array).size() and (d["quali"] as Array).size() == (c["rounds"] as Array).size()
+			ids["%s|%s" % [c["key"], d["id"]]] = d["name"]
+	check(ok, "Every championship's drivers are published in standings order, with a place per round")
+	check(ids.size() == champs.reduce(func(n, c): return n + (c["drivers"] as Array).size(), 0), "Each driver of a championship has an id of their own")
+	var text := JSON.stringify(champs)
+	var tags := Elo.known_names().filter(func(n): return str(n).contains("#") and text.contains(str(n)))
+	check(tags.is_empty() and not text.contains("penalt") and not text.contains("licence"), "No account tags, penalties or licence points are published", str(tags))
+	check(OverlayPages.overlay().contains("const KEY") and not OverlayPages.control().contains("@SHARED@") and not OverlayPages.control().contains("innerHTML"), "The pages carry their shared script and never write names as HTML")
+
+
+# The import overview: what a file is taken for, rounds suggested for a whole evening, repeats.
+func _test_import_overview() -> void:
+	_section("Import overview")
+	var iv := ImportView.new()
+	var last := {}   # a championship's latest round, taken out of the history and offered again
+	for h in Elo.history:
+		if Elo.is_league_name(str(h["file"])) and not Elo.is_oneoff(str(h["file"])) and RaceGraphics.has_session(h, "race"):
+			last = h
+	if last.is_empty():
+		_skip("import overview", "no league races")
+		return
+	var keep := Elo.history
+	Elo.history = keep.filter(func(h): return Elo.series_code(str(h["file"])) != Elo.series_code(str(last["file"])) or Elo.season_of(h) != Elo.season_of(last) or RaceGraphics.round_no(h) != RaceGraphics.round_no(last))
+	var orders := {"race": {}}
+	for c in last["changes"]:
+		if c["sess"] == "race":
+			if not orders["race"].has(c["cls"]):
+				orders["race"][c["cls"]] = []
+			orders["race"][c["cls"]].append(c["driver"])
+	var mk := func(sess: String, ids: Array) -> Dictionary:
+		return {"file": "2026_x_%s.xml" % sess, "event_time": int(last["time"]), "track": {"TrackCourse": last["course"]}, "orders": {sess: orders["race"]}, "ids": ids, "new_drivers": {}, "duplicate": false, "duplicate_of": ""}
+	for d in [mk.call("quali", ["a"]), mk.call("race", ["b"]), mk.call("race", ["b"])]:
+		iv.items.append(iv._item("user://x/%s" % d["file"], d))
+	iv._mark_repeats()
+	iv._suggest_names()
+	check(iv.items[0]["kind"] == "league" and iv.items[2]["state"] == "known", "League drivers make it a league result; the same session twice counts once")
+	var ln: Dictionary = iv.items[1]["ln"]
+	check(iv.items[0]["ln"] == ln, "Qualifying and race of one evening share their round")
+	var m := Elo._league_rx.search(str(last["file"]))
+	check(str(ln["code"]) == m.get_string(2).to_lower() and int(ln["round"]) == int(m.get_string(3)) and int(ln["season"]) == int(m.get_string(1)), "The round suggested is the one it was", str([last["file"], ln]))
+	# a training file dropped with them does not use up a round
+	iv.items.insert(0, iv._item("user://x/t.xml", {"file": "t.xml", "event_time": int(last["time"]) - 90000, "track": {"TrackCourse": "Elsewhere"}, "orders": {"race": orders["race"]}, "ids": ["t"], "new_drivers": {}, "duplicate": false, "duplicate_of": ""}))
+	iv.items[0]["kind"] = "training"
+	iv._suggest_names()
+	check(int(iv.items[2]["ln"]["round"]) == int(m.get_string(3)), "Training files take no round")
+	var who := str(orders["race"].values()[0][0])
+	var dr := {"file": "x.xml", "hash": "x", "ids": [], "stats": {}, "new_drivers": {}, "orders": {"race": {"C": ["Typo Name", "Other One"]}}}
+	Elo.aliases["Typo Name"] = who
+	Elo.refresh_draft(dr)
+	check(dr["orders"]["race"]["C"][0] == who and not dr["new_drivers"].has("Typo Name"), "A name answered once is not asked about again")
+	Elo.aliases.erase("Typo Name")
+	Elo.history = keep
+	iv.free()
+	check(Elo.event_title("s6-mc3-r.xml").ends_with("R3 race") and Elo.event_title("2026_01_01-R1.xml") == "2026_01_01-R1", "Events are named for people")
+
+
+# Race result, grid, head to head and rounds against the figures they come from.
+func _test_race_graphics() -> void:
+	_section("Race graphics")
+	var evs := RaceGraphics.events("race").filter(func(h): return not Elo.is_oneoff(str(h["file"])) and Elo.series_of(h) != "")
+	if evs.is_empty():
+		_skip("race graphics", "no league races")
+		return
+	var ok := true
+	var pts_ok := true
+	var champs := Reports.season_points(Elo.season_of(evs[0]))
+	for h in evs.slice(0, 12):
+		for c in RaceGraphics.result(str(h["file"])):
+			for i in c["rows"].size():
+				ok = ok and int(c["rows"][i]["pos"]) == i + 1
+			ok = ok and str(c["rows"][0]["gap"]) in ["", "DNF"]
+		for c in RaceGraphics.grid(str(h["file"])):
+			var seen := {}
+			for r in c["rows"]:
+				seen[r["id"]] = true
+			ok = ok and seen.size() == (c["rows"] as Array).size()
+	check(ok, "Results are in finishing order; each driver has one grid slot")
+	# points on the race results add up to the standings (before dropped rounds)
+	for key in champs:
+		var sum := {}
+		for h in RaceGraphics.events("race", Elo.season_of(evs[0]), str(champs[key]["series"])):
+			for c in RaceGraphics.result(str(h["file"]), str(champs[key]["cls"])):
+				for r in c["rows"]:
+					sum[r["id"]] = int(sum.get(r["id"], 0)) + int(r["pts"])
+		for d in champs[key]["drivers"]:
+			pts_ok = pts_ok and int(sum.get(d, 0)) == int(champs[key]["drivers"][d]["total"])
+	check(pts_ok, "Points on the race results add up to the championship totals")
+	var key: String = champs.keys()[0]
+	var names := RaceGraphics.standing_names(Elo.season_of(evs[0]), key)
+	if names.size() >= 2:
+		var a := RaceGraphics.h2h(Elo.season_of(evs[0]), key, names[0], names[1])
+		var b := RaceGraphics.h2h(Elo.season_of(evs[0]), key, names[1], names[0])
+		var mirror := true
+		for id in a["rows"]:
+			mirror = mirror and a["rows"][id][0] == b["rows"][id][1] and a["rows"][id][2] == -b["rows"][id][2]
+		check(mirror and int(a["a"]["place"]) == 1, "Head to head reads the same from both sides")
+	var ctx := CustomGraphic.context({"champ": key}, "")
+	check(CustomGraphic.who("@1", ctx) == names[0] and CustomGraphic.who("@win", ctx) != "" and CustomGraphic.who("Someone", ctx) == "Someone", "Blocks find the leader and the race winner")
+
+
+# The same training race imported twice under two names counts once.
+func _test_repeated_training() -> void:
+	var drafts := [{"file": "a.xml", "kind": "training", "ids": ["1", "2"]}, {"file": "b.xml", "kind": "training", "ids": ["1", "2"]},
+		{"file": "c.xml", "kind": "training", "ids": ["2", "3"]}, {"file": "d.xml", "kind": "training", "ids": []},
+		{"file": "e.xml", "kind": "training", "ids": ["9"]}, {"file": "s6-sc1-r.xml", "kind": "league", "ids": ["9"]}]
+	check(Profiles._repeated_training(drafts).keys() == ["b.xml", "e.xml"], "Training files repeating another file's sessions are left out, others kept")
+
+
+# Rain on the forecast image: only swings beyond chance.
+func _test_rain_swing() -> void:
+	var card := GraphicCard.new()
+	card.spec = {"rain_swing": true}
+	var r := {"win_rain": 0.10, "win_dry": 0.13, "rain_sure": ["pod"], "pod_rain": 0.30, "pod_dry": 0.38}
+	check(card._rain_way(r, "win") == 0 and card._rain_way(r, "pod") == -1, "Rain arrows show only swings larger than the simulation's own chance")
+	r.erase("rain_sure")
+	r["win_rain"] = 0.08
+	check(card._rain_way(r, "win") == -1 and card._rain_way({"win_rain": 0.10, "win_dry": 0.13}, "win") == 0, "Forecasts saved earlier: only clear swings")
+	card.free()
+
+
 func _test_licence() -> void:
 	_section("Licence points")
 	var races := []
@@ -348,6 +580,29 @@ func _write(path: String, text: String) -> void:
 	var f := FileAccess.open(path, FileAccess.WRITE)
 	f.store_string(text)
 	f.close()
+
+
+# A practice-only file is never rated, but its track becomes known (track lists, telemetry import).
+func _test_practice_track() -> void:
+	_section("Practice file: track becomes known")
+	var path := OS.get_cache_dir().path_join("gl_practice_test.xml") if OS.get_cache_dir() != "" else "user://gl_practice_test.xml"
+	var f := FileAccess.open(path, FileAccess.WRITE)
+	f.store_string("<?xml version=\"1.0\"?><rFactorXML><RaceResults><TimeString>2026/12/15 20:00:00</TimeString>" +
+		"<TrackVenue>Test Venue</TrackVenue><TrackCourse>Practice Test Ring</TrackCourse><TrackLength>4321.0</TrackLength>" +
+		"<Practice1><Driver><Name>A B</Name><CarClass>LMP3</CarClass><Laps>5</Laps></Driver></Practice1></RaceResults></rFactorXML>")
+	f.close()
+	var keep := Elo.practice_tracks()
+	check(Elo.import_training(path) == "practice only", "practice file is not imported as training")
+	var pt := Elo.practice_tracks()
+	check(pt.has("Practice Test Ring") and str(pt["Practice Test Ring"]["date"]) == "2026_12_15", "its track is noted, with the file's date", str(pt))
+	check(Profiles.courses_sorted().has("Practice Test Ring"), "and listed with the tracks (telemetry import, calendar)")
+	# put the file back as it was
+	var w := FileAccess.open(AppPaths.file(Elo.PRACTICE_TRACKS), FileAccess.WRITE)
+	w.store_string(JSON.stringify(keep))
+	w.close()
+	if keep.is_empty():
+		DirAccess.remove_absolute(AppPaths.file(Elo.PRACTICE_TRACKS))
+	DirAccess.remove_absolute(path)
 
 
 func _test_data_folder() -> void:
@@ -885,6 +1140,8 @@ func _test_session_ids(files: Array) -> void:
 	var seen := {}
 	var clash := ""
 	for f in files:
+		if Elo.series_code(f.get_file()) == "":
+			continue   # training files can repeat each other: Profiles._repeated_training
 		var p := Elo.parse_results(f)
 		for id in Elo.session_ids(p, str(Elo._read_track(f).get("TrackCourse", ""))):
 			if seen.has(id):
@@ -1734,7 +1991,8 @@ func _test_screens() -> void:
 	var gap := []
 	for course in raced:
 		for b in Elo.boards():
-			if not raced[course].has(b[0]) and gap.is_empty():
+			# a class with enough tracks to estimate from (a class raced once or twice has none)
+			if not raced[course].has(b[0]) and gap.is_empty() and not (TrackGrades._estimator(b[0], "incidents_10")["scores"] as Dictionary).is_empty():
 				gap = [course, b[0]]
 	if gap.is_empty():
 		_skip("estimated grades", "every class raced every track in the data")

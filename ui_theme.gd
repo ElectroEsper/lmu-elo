@@ -19,7 +19,6 @@ static var ACCENT_HOVER := Color("dbff4d")
 static var ACCENT_INK := Color("15111d")  # text on accent buttons (dark on a bright accent)
 static var ACCENT_SOFT := Color("b89ce8")  # table and grid headers: the lavender of class names on the graphics
 static var SELECT := Color(0.8, 1.0, 0.0, 0.16)
-const GOOD := Color("5cc98a")
 const BAD := Color("e06666")
 # track grades 1 to 5 (5 = the most of something): blue -> red
 const GRADES := [Color(0.45, 0.65, 1.0), Color(0.45, 0.85, 0.85), Color(0.6, 0.9, 0.5), Color(1.0, 0.8, 0.35), Color(1.0, 0.45, 0.4)]
@@ -162,6 +161,7 @@ static func build() -> Theme:
 		t.set_color("font_hover_color", type, TEXT)
 		t.set_color("font_pressed_color", type, TEXT)
 		t.set_color("font_hover_pressed_color", type, TEXT)
+	t.set_icon("unchecked", "CheckBox", _empty_box())   # the engine's own is dark on dark
 
 	# ---------- Inputs ----------
 	var field := _box(SURFACE_2, RADIUS)
@@ -244,6 +244,21 @@ static func build() -> Theme:
 	t.set_constant("item_margin", "Tree", 0)
 	t.set_constant("inner_item_margin_left", "Tree", 8)
 	t.set_constant("inner_item_margin_right", "Tree", 8)
+
+	# ---------- Lists ----------
+	t.set_stylebox("panel", "ItemList", _box(SURFACE, RADIUS, 4))
+	t.set_stylebox("focus", "ItemList", StyleBoxEmpty.new())
+	for s in ["selected", "selected_focus", "hovered_selected", "hovered_selected_focus"]:
+		t.set_stylebox(s, "ItemList", sel)
+	t.set_stylebox("hovered", "ItemList", hov)
+	t.set_stylebox("cursor", "ItemList", StyleBoxEmpty.new())
+	t.set_stylebox("cursor_unfocused", "ItemList", StyleBoxEmpty.new())
+	t.set_color("font_color", "ItemList", TEXT)
+	t.set_color("font_selected_color", "ItemList", TEXT)
+	t.set_color("font_hovered_color", "ItemList", TEXT)
+	t.set_color("guide_color", "ItemList", Color(0, 0, 0, 0))
+	t.set_constant("v_separation", "ItemList", 8)
+	t.set_constant("h_separation", "ItemList", 8)
 
 	# ---------- Popups, dialogs, tooltips ----------
 	var pop := _box(SURFACE_2, RADIUS, 6)
@@ -353,3 +368,11 @@ static func _buttons(t: Theme, type: String, bg: Color, hover: Color, border: Co
 
 static func _variation(t: Theme, name: String, base: String) -> void:
 	t.set_type_variation(name, base)
+
+
+# An unticked box: a muted outline.
+static func _empty_box() -> Texture2D:
+	var img := Image.create_empty(16, 16, false, Image.FORMAT_RGBA8)
+	img.fill_rect(Rect2i(1, 1, 14, 14), MUTED)
+	img.fill_rect(Rect2i(2, 2, 12, 12), Color(0, 0, 0, 0))
+	return ImageTexture.create_from_image(img)

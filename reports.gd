@@ -46,13 +46,6 @@ func _table(title: String, headers: Array, rows: Array, note := "") -> Dictionar
 	return {"title": title, "note": note, "headers": headers, "rows": rows}
 
 
-# True when a result's FinishStatus means the driver retired or was disqualified. Older LMU
-# files leave many finishers as "None", so only an explicit DNF / DQ counts as not finishing.
-func _retired(status: Variant) -> bool:
-	var t := str(status).strip_edges().to_lower()
-	return t.begins_with("dnf") or t == "dq" or t.begins_with("disq")
-
-
 func _lap(t: float) -> String:
 	if t <= 0.0:
 		return "-"
@@ -192,7 +185,7 @@ func _race_detail(title: String, rs: Array, st: Dictionary) -> Dictionary:
 		if s.is_empty():
 			rows.append([pos, c["driver"], "", "", "", "", "", "", "", "", "", "", "", ""])
 			continue
-		var finished: bool = not _retired(s["status"])
+		var finished: bool = not Elo.retired(s["status"])
 		var pace: Variant = ""
 		if s["best"] > 0.0 and class_best > 0.0:
 			pace = snappedf((s["best"] / class_best - 1.0) * 100.0, 0.01)
@@ -320,7 +313,7 @@ func consistency() -> Array:
 				data[cls][d] = {"pos": [], "dnf": 0}
 			data[cls][d]["pos"].append(int(c["pos"]))
 			var s: Dictionary = _stats_for(ev, "race", cls).get(d, {})
-			if not s.is_empty() and _retired(s["status"]):
+			if not s.is_empty() and Elo.retired(s["status"]):
 				data[cls][d]["dnf"] += 1
 	var tables := []
 	var classes := data.keys()
@@ -426,7 +419,7 @@ func rookies() -> Array:
 			if r["d"] < Elo.SETTLED_DUELS:
 				var f: Dictionary = first.get(r["name"], {})
 				rows.append([r["name"], roundi(r["r"]), int(r["d"]),
-					roundi(r["r"] - float(f.get("before", Elo.START))), f.get("event", "")])
+					roundi(r["r"] - float(f.get("before", Elo.START))), Elo.event_title(str(f.get("event", "")))])
 		rows.sort_custom(func(r1, r2): return r1[3] > r2[3])
 		var note := "Drivers whose rating is still settling (fewer than %d duels). Their ratings are provisional." % int(Elo.SETTLED_DUELS)
 		if rows.is_empty():
@@ -505,7 +498,7 @@ func forecast_record() -> Array:
 		var where := str(s["course"])
 		if str(fc.get("course", "")) != "" and str(fc["course"]) != str(s["course"]):
 			where += " (forecast for %s)" % fc["course"]
-		rows.append([made, str(s["event"]).get_basename(), fc["class"], where, mode,
+		rows.append([made, Elo.event_title(str(s["event"]), false), fc["class"], where, mode,
 			"%s (%.0f%%, %s)" % [Elo.pretty(str(s["winner"])), 100.0 * float(s["winner_chance"]), _ord_pick(int(s["winner_rank"]))],
 			"yes" if s["fav_won"] else "no (%s)" % Elo.pretty(str(s["fav"])), "%d / 3" % int(s["podium_hits"]),
 			snappedf(float(s["pos_error"]), 0.1)])
@@ -711,8 +704,8 @@ func season_points(for_season: String) -> Dictionary:
 	var champs := {}
 	var quali_pts := {}   # champ key -> {driver: points}, waiting for that championship's next race
 	for ev in Elo.history:
-		if Elo.season_of(ev) != for_season:
-			continue
+		if Elo.season_of(ev) != for_season or Elo.is_oneoff(str(ev["file"])):
+			continue   # one-off events score no championship points
 		var series := Elo.series_of(ev)
 		var rs := LeagueRules.for_season(for_season, series)
 		var round_seen := {}
@@ -762,7 +755,7 @@ func season_points(for_season: String) -> Dictionary:
 			var st: Dictionary = race_stats.get(c["cls"], {}).get(d, {})
 			var info: Dictionary = class_info.get(c["cls"], {})
 			var status := str(st.get("status", ""))
-			var retired := Elo._retired_status(status)
+			var retired := Elo.retired(status)
 			# disqualified after the race (Penalties page): classified last but scores nothing, like a
 			# no-start (zero-lap drivers and DQs in the result file never reach the results at all)
 			var dq := status == "DQ"
@@ -958,7 +951,7 @@ func head_to_head(cls: String, sess: String, a: String, b: String) -> Array:
 				a_wins += 1
 			else:
 				b_wins += 1
-			rows.append([ev["file"], pa, pb, ahead])
+			rows.append([Elo.event_title(str(ev["file"])), pa, pb, ahead])
 	var note := "%s %d - %d %s over %d shared %s sessions.  Ratings now: %s %d, %s %d." % [
 		pa_name, a_wins, b_wins, pb_name, rows.size(), sess,
 		pa_name, _rating_of(a, cls, sess), pb_name, _rating_of(b, cls, sess)]
@@ -1045,7 +1038,7 @@ func licence_points() -> Array:
 		var file := str(h["file"])
 		for p in ledger.get(file, {}).get("penalties", []):
 			if Licence.lp(p) > 0:
-				prow.append([file.get_basename(), Time.get_date_string_from_unix_time(int(h.get("time", 0))), str(p["driver"]),
+				prow.append([Elo.event_title(file, false), Time.get_date_string_from_unix_time(int(h.get("time", 0))), str(p["driver"]),
 					LeagueSettings.label(str(p["cls"])), str(p.get("kind", "")), Licence.lp(p), str(p.get("reason", ""))])
 	prow.reverse()
 	out.append(_table("Penalties with licence points", ["Race", "Date", "Driver", "Class", "Type", "Points", "Reason"], prow))
@@ -1304,7 +1297,7 @@ func _profile_overview(driver_name: String, rows: Array) -> Dictionary:
 	var colours := []
 	for cls in cls_list:
 		var rk := Ranks.of(driver_name, cls)
-		var since := " (since %s)" % rk["since"] if rk["since"] != "" else ""
+		var since := " (since %s)" % Elo.event_title(str(rk["since"]), false) if rk["since"] != "" else ""
 		if rk["tier"] < 0:
 			since = " (%d of %d duels to settle)" % [rk["duels"], int(LeagueSettings.get_value("rank_settle_duels"))]
 		if rk["at_risk"]:
@@ -1317,8 +1310,8 @@ func _profile_overview(driver_name: String, rows: Array) -> Dictionary:
 		["Events", events.size()],
 		["Sessions rated", rows.size()],
 		["Classes", ", ".join(PackedStringArray(cls_list))],
-		["First event", rows[0]["event"]],
-		["Latest event", rows[rows.size() - 1]["event"]],
+		["First event", Elo.event_title(str(rows[0]["event"]))],
+		["Latest event", Elo.event_title(str(rows[rows.size() - 1]["event"]))],
 		["Race laps completed", laps],
 		["Race laps led", led],
 		["Duels fought (all ratings)", duels],
@@ -1360,7 +1353,7 @@ func _profile_seasons(rows: Array) -> Dictionary:
 			a["pos"] += r["pos"]
 			a["wins"] += 1 if r["pos"] == 1 else 0
 			a["pod"] += 1 if r["pos"] <= 3 else 0
-			if not r["stats"].is_empty() and _retired(r["stats"].get("status", "")):
+			if not r["stats"].is_empty() and Elo.retired(r["stats"].get("status", "")):
 				a["dnf"] += 1
 			if a["r0"] == null:
 				a["r0"] = r["before"]
@@ -1487,7 +1480,7 @@ func _profile_race(rows: Array) -> Dictionary:
 			var s: Dictionary = r["stats"]
 			if s.is_empty():
 				continue
-			if _retired(s["status"]):
+			if Elo.retired(s["status"]):
 				dnfs += 1
 			laps += int(s["laps"])
 			led += int(s["led"])
@@ -1554,10 +1547,10 @@ func _profile_results(rows: Array) -> Dictionary:
 		var s: Dictionary = r["stats"]
 		var is_race: bool = r["sess"] == "race"
 		var status := ""
-		if not s.is_empty() and _retired(s["status"]):
+		if not s.is_empty() and Elo.retired(s["status"]):
 			status = s["status"]
 		out.append([
-			r["event"], r["cls"], r["sess"], r["pos"], r["of"],
+			Elo.event_title(str(r["event"]), false), r["cls"], r["sess"], r["pos"], r["of"],
 			_int_or_blank(s, "grid") if is_race else "",
 			_lap(s.get("best", 0.0)) if not s.is_empty() else "",
 			_int_or_blank(s, "laps"),

@@ -29,9 +29,7 @@ static func save(profile: Dictionary) -> String:
 				and float(old["lap"]["time_s"]) <= float(profile["lap"]["time_s"]):
 			return "kept"
 		verdict = "replaced"
-	var f := FileAccess.open(path, FileAccess.WRITE)
-	f.store_string(JSON.stringify(profile))
-	f.close()
+	AppPaths.write_text(path, JSON.stringify(profile))
 	revision += 1
 	_list_cache = null
 	return verdict

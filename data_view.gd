@@ -68,7 +68,7 @@ func _ready() -> void:
 	mt.add_child(_note("Re-read archived results: reads the saved result files again so newer lap-data measures are filled in. The app does this by itself after an update when needed."))
 	_btn(_row(mt), "Re-read archived XML", func(): await shell._reread(); refresh())
 	mt.add_child(_note("Recompute all: rebuilds every rating from the saved events, oldest to newest. The current ratings are backed up first."))
-	var rc := _btn(_row(mt), "Recompute all...", func(): shell.confirm_dialog.popup_centered())
+	var rc := _btn(_row(mt), "Recompute all...", func(): shell.ask_recompute())
 	rc.theme_type_variation = "DangerButton"
 
 	var fd := _card(right, "DATA FOLDER")
@@ -83,7 +83,6 @@ func _ready() -> void:
 
 
 func refresh() -> void:
-	var last := ""
 	var last_t := 0
 	var dir := AppPaths.backups()
 	if DirAccess.dir_exists_absolute(dir):
@@ -92,7 +91,6 @@ func refresh() -> void:
 				var t := FileAccess.get_modified_time(dir.path_join(f))
 				if t > last_t:
 					last_t = t
-					last = f
 	var when := ""
 	if last_t > 0:
 		var local := last_t + int(Time.get_time_zone_from_system().get("bias", 0)) * 60

@@ -41,9 +41,9 @@ func _ready() -> void:
 	left.add_child(hd)
 	left.add_child(type_rows)
 	var tb := HBoxContainer.new()
-	tb.add_child(_btn("+ Add a penalty type", func(): _add_type({"name": "", "type": "time", "value": 5, "lp": 0})))
-	tb.add_child(_btn("Load a preset list", func():
-		_clear(type_rows)
+	tb.add_child(Ui.btn("+ Add a penalty type", func(): _add_type({"name": "", "type": "time", "value": 5, "lp": 0})))
+	tb.add_child(Ui.btn("Load a preset list", func():
+		Ui.clear(type_rows)
 		for t in Licence.PRESET_TYPES:
 			_add_type(t)))
 	left.add_child(tb)
@@ -72,7 +72,7 @@ func _ready() -> void:
 	lose_radio.text = "Drivers start with"
 	lose_radio.button_group = bg
 	collect_radio.toggled.connect(func(_on): _mode_changed())
-	g.add_child(_muted("Counting"))
+	g.add_child(Ui.muted("Counting"))
 	g.add_child(collect_radio)
 	g.add_child(Control.new())
 	var lr := HBoxContainer.new()
@@ -85,7 +85,7 @@ func _ready() -> void:
 	for s in SCOPES:
 		scope_pick.add_item(s[1])
 	scope_pick.tooltip_text = "Per series: a driver's points in one series do nothing in another, and a ban is for their next race in that series."
-	g.add_child(_muted("Kept"))
+	g.add_child(Ui.muted("Kept"))
 	g.add_child(scope_pick)
 	var er := HBoxContainer.new()
 	for e in Licence.EXPIRES:
@@ -96,7 +96,7 @@ func _ready() -> void:
 	n_spin.max_value = 999
 	er.add_child(n_spin)
 	er.add_child(n_unit)
-	g.add_child(_muted("Points expire"))
+	g.add_child(Ui.muted("Points expire"))
 	g.add_child(er)
 
 	var th := _card(right, "WHAT HAPPENS")
@@ -111,7 +111,7 @@ func _ready() -> void:
 	th.add_child(th_rows)
 	var thb := HBoxContainer.new()
 	thb.add_theme_constant_override("separation", 16)
-	thb.add_child(_btn("+ Add a threshold", func(): _add_threshold({"at": 0, "name": "", "action": "warning"})))
+	thb.add_child(Ui.btn("+ Add a threshold", func(): _add_threshold({"at": 0, "name": "", "action": "warning"})))
 	clears_check.text = "A race ban clears the driver's points"
 	clears_check.tooltip_text = "Once the race ban is served (their next race), their points go back to the start."
 	thb.add_child(clears_check)
@@ -123,7 +123,7 @@ func _ready() -> void:
 
 
 func load_settings() -> void:
-	_clear(type_rows)
+	Ui.clear(type_rows)
 	for t in Licence.types():
 		_add_type(t)
 	var c := Licence.cfg()
@@ -139,7 +139,7 @@ func load_settings() -> void:
 			expire_pick.select(i)
 	n_spin.value = c["n"]
 	_expire_changed()
-	_clear(th_rows)
+	Ui.clear(th_rows)
 	for t in c["thresholds"]:
 		_add_threshold(t)
 	clears_check.button_pressed = c["ban_clears"]
@@ -172,7 +172,7 @@ func values() -> Dictionary:
 # ---------- rows ----------
 func _add_type(t: Dictionary) -> void:
 	var row := HBoxContainer.new()
-	var grip := _muted("⠿")
+	var grip := Ui.muted("⠿")
 	grip.tooltip_text = "Order: use the arrows"
 	row.add_child(grip)
 	var name_e := LineEdit.new()
@@ -209,12 +209,12 @@ func _add_type(t: Dictionary) -> void:
 	lpv.custom_minimum_size = Vector2(90, 0)
 	lpv.tooltip_text = "Licence points (used when licence points are on)"
 	row.add_child(lpv)
-	var up := _btn("↑", func():
+	var up := Ui.btn("↑", func():
 		if row.get_index() > 0:
 			type_rows.move_child(row, row.get_index() - 1))
 	up.flat = true
 	row.add_child(up)
-	var x := _btn("×", func(): row.queue_free())
+	var x := Ui.btn("×", func(): row.queue_free())
 	x.flat = true
 	x.tooltip_text = "Remove this type (penalties already applied keep it)"
 	row.add_child(x)
@@ -246,7 +246,7 @@ func _add_threshold(t: Dictionary) -> void:
 			act.select(i)
 	act.tooltip_text = "Warning: shown only. Qualifying ban: back of the grid in Predict. Race ban: flagged on Import."
 	row.add_child(act)
-	var x := _btn("×", func(): row.queue_free())
+	var x := Ui.btn("×", func(): row.queue_free())
 	x.flat = true
 	row.add_child(x)
 	th_rows.add_child(row)
@@ -281,23 +281,10 @@ func _card(parent: Control, title: String) -> VBoxContainer:
 	return inner
 
 
-func _clear(box: Node) -> void:
-	for c in box.get_children():
-		box.remove_child(c)
-		c.queue_free()
-
-
 func _note(text: String) -> Label:
-	var l := _muted(text)
+	var l := Ui.muted(text)
 	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	l.custom_minimum_size = Vector2(300, 0)
-	return l
-
-
-func _muted(text: String) -> Label:
-	var l := Label.new()
-	l.text = text
-	l.theme_type_variation = "Muted"
 	return l
 
 
@@ -305,10 +292,3 @@ func _label(text: String) -> Label:
 	var l := Label.new()
 	l.text = text
 	return l
-
-
-func _btn(text: String, action: Callable) -> Button:
-	var b := Button.new()
-	b.text = text
-	b.pressed.connect(action)
-	return b

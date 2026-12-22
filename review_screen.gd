@@ -12,10 +12,11 @@ extends Control
 # screens: [key, sidebar label, one line shown under the title]
 # grouped in the sidebar: the race weekend's jobs, the league's data, then settings and data care
 const VIEWS := [
-	["review", "Import", "Check a result file before it is rated. Drop result XMLs, whole folders or MoTeC CSVs anywhere on the window.", "RACE WEEKEND"],
+	["review", "Import", "League results, training data and telemetry. Drop files anywhere on the window, from any screen.", "RACE WEEKEND"],
 	["predict", "Predict", "Monte Carlo forecast of qualifying and the race.", "RACE WEEKEND"],
 	["penalties", "Penalties", "Steward decisions after a race was rated: time penalties, dropped positions, disqualifications. Ratings, ranks and standings are recomputed.", "RACE WEEKEND"],
 	["graphics", "Graphics", "Images for social media and the stream: forecasts, recaps, standings, ranks, driver cards and stories.", "RACE WEEKEND"],
+	["overlays", "Overlays", "League graphics for the live stream, shown and hidden from OBS.", "RACE WEEKEND"],
 	["ratings", "Ratings", "Elo per class and session. Click a column header to sort.", "LEAGUE"],
 	["drivers", "Drivers", "Everything known about one driver: grades, form, results, ratings and tracks.", "LEAGUE"],
 	["profiles", "Profiles", "Lap-data fingerprints of drivers, cars and tracks, and the telemetry track layouts.", "LEAGUE"],
@@ -28,7 +29,6 @@ const VIEWS := [
 var status := Label.new()
 var clear_btn := Button.new()   # empties the status bar
 const STATUS_LINES := 6         # the bar shows at most this many lines; hover it for the rest
-var confirm_dialog := ConfirmationDialog.new()
 var restore_picker := FileDialog.new()
 var restore_dialog := ConfirmationDialog.new()
 var restore_path := ""
@@ -49,6 +49,7 @@ var predict_view := PredictView.new()
 var settings_view := SettingsView.new()
 var graphics_view := GraphicsView.new()
 var penalties_view := PenaltiesView.new()
+var overlays_view := OverlaysView.new()
 var data_view := DataView.new()
 var motec := MotecImport.new()
 # The name people see (window title, sidebar). The project's internal name stays "LMU_Elo" in
@@ -171,21 +172,18 @@ func _ready() -> void:
 	motec.shell = self
 	graphics_view.shell = self
 	penalties_view.shell = self
+	overlays_view.shell = self
 	data_view.shell = self
 	predict_view.shell = self
-	for v in [import_view, ratings_view, driver_view, reports_view, profiles_view, predict_view, penalties_view, graphics_view, settings_view, data_view]:
+	for v in [import_view, ratings_view, driver_view, reports_view, profiles_view, predict_view, penalties_view, graphics_view, overlays_view, settings_view, data_view]:
 		v.size_flags_vertical = Control.SIZE_EXPAND_FILL
 		root.add_child(v)
-	for v in [driver_view, reports_view, profiles_view, predict_view, penalties_view, graphics_view, settings_view, data_view]:
+	for v in [driver_view, reports_view, profiles_view, predict_view, penalties_view, graphics_view, overlays_view, settings_view, data_view]:
 		v.notice.connect(set_status)
 	settings_view.saved.connect(data_changed)
 	settings_view.saved.connect(_restyle)
 	add_child(motec)
 
-	# recompute confirmation
-	confirm_dialog.dialog_text = "Rebuild every rating from the saved events, oldest to newest?\nThe current ratings are backed up first."
-	confirm_dialog.confirmed.connect(_recompute)
-	add_child(confirm_dialog)
 	restore_picker.file_mode = FileDialog.FILE_MODE_OPEN_FILE
 	restore_picker.access = FileDialog.ACCESS_FILESYSTEM
 	restore_picker.filters = PackedStringArray(["*.zip ; Backup zips"])
@@ -216,18 +214,21 @@ func _start_message() -> String:
 
 # ---------- Screens ----------
 func show_view(view: String) -> void:
+	if settings_view.visible and view != "settings" and settings_view.has_changes():
+		nav_buttons["settings"].button_pressed = true   # still here until answered
+		settings_view.ask_before_leaving(func(): show_view(view))
+		return
 	for v in VIEWS:
 		if v[0] == view:
 			view_title.text = v[1]
 			view_sub.text = v[2]
 			nav_buttons[v[0]].button_pressed = true   # the button group releases the others
 	var screens := {"review": import_view, "ratings": ratings_view, "drivers": driver_view, "reports": reports_view,
-		"profiles": profiles_view, "predict": predict_view, "penalties": penalties_view, "graphics": graphics_view, "settings": settings_view,
+		"profiles": profiles_view, "predict": predict_view, "penalties": penalties_view, "graphics": graphics_view, "overlays": overlays_view, "settings": settings_view,
 		"data": data_view}
 	for key in screens:
 		screens[key].visible = key == view
-	if view != "review":
-		screens[view].refresh()
+	screens[view].refresh()
 
 
 # ---------- Shared by the screens ----------
@@ -338,20 +339,26 @@ func _on_files_dropped(files: PackedStringArray) -> void:
 	if busy:
 		status.text = "Still reading the previous files; drop these again when the progress bar is gone."
 		return
+	if import_view.step in ["overview", "review"]:   # never throw away answers already given
+		show_view("review")
+		status.text = "Finish or cancel this import first, then drop the new files again."
+		return
 	var csv_paths := Elo.collect_files(files, ".csv")
 	var paths := Elo.collect_xml(files)
-	if not csv_paths.is_empty():
+	if paths.is_empty() and csv_paths.is_empty():
+		status.text = "Nothing to import: result files end in .xml, telemetry in .csv."
+	elif paths.is_empty():
 		motec.start(csv_paths)
-		if not paths.is_empty():
-			status.text = "The .xml files were ignored: drop MoTeC .csv files and result .xml files separately."
-		return
-	if paths.is_empty():
-		status.text = "No .xml or .csv files found in what you dropped."
-		return
-	import_view.start_files(paths)
+	else:
+		import_view.start_files(paths, csv_paths)   # telemetry follows once the results are in
 
 
 # ---------- Recompute ----------
+func ask_recompute() -> void:
+	Ui.confirm(self, "Rebuild every rating?", "Every rating is worked out again from the saved results, oldest to newest. Needed after importing an older race. The ratings you have now are backed up first.",
+		"Recompute all", _recompute)
+
+
 func _recompute() -> void:
 	var s := Elo.rebuild_all()
 	if s["count"] == 0:
@@ -463,18 +470,6 @@ func _export() -> void:
 
 
 # ---------- Small builders ----------
-func _btn(text: String, action: Callable) -> Button:
-	var b := Button.new()
-	b.text = text
-	b.pressed.connect(action)
-	return b
-
-
-func _side_btn(text: String, action: Callable, tip: String) -> Button:
-	var b := _btn(text, action)
-	b.alignment = HORIZONTAL_ALIGNMENT_LEFT
-	b.tooltip_text = tip
-	return b
 
 
 func _section(text: String) -> Label:

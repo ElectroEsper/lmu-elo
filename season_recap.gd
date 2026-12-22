@@ -71,7 +71,7 @@ static func build(season: String, key: String) -> Dictionary:
 	var sessions: Array = per["_sessions"]
 	per.erase("_sessions")
 	out["numbers"] = _numbers(per, rounds, season, series, cls, drivers)
-	out["awards"] = _awards(per, drivers, standings, season, cls, done, rounds, sessions)
+	out["awards"] = _awards(per, standings, season, done, sessions)
 	_timeline(out, ch, standings)
 	return out
 
@@ -207,7 +207,7 @@ static func _per_driver(rounds: Array, quali: Dictionary, cls: String) -> Dictio
 			p["inc"] += int(s.get("inc", 0))
 			p["clean"] += 1 if not s.is_empty() and int(s.get("inc", 0)) == 0 else 0
 			var g := int(s.get("grid", 0))
-			var out_of_it := Reports._retired(s.get("status", ""))
+			var out_of_it := Elo.retired(s.get("status", ""))
 			p["laps"] += int(s.get("laps", 0))
 			p["dnf"] += 1 if out_of_it else 0
 			if lap_rows.has(d) and (lap_rows[d] as Dictionary).has("costly_n"):
@@ -326,7 +326,7 @@ static func _numbers(per: Dictionary, rounds: Array, season: String, series: Str
 	return out
 
 
-static func _awards(per: Dictionary, drivers: Dictionary, standings: Array, season: String, cls: String, done: int, rounds: Array, sessions := []) -> Array:
+static func _awards(per: Dictionary, standings: Array, season: String, done: int, sessions := []) -> Array:
 	var out := []
 	var min_races := maxi(1, ceili(done * MIN_SHARE))
 	var eligible := per.keys().filter(func(d): return int(per[d]["races"]) >= min_races)
@@ -751,7 +751,6 @@ static func _phi(z: float) -> float:
 	var t := 1.0 / (1.0 + 0.2316419 * absf(z))
 	var y := 1.0 - 0.3989422804 * exp(-z * z / 2.0) * t * (0.319381530 + t * (-0.356563782 + t * (1.781477937 + t * (-1.821255978 + t * 1.330274429))))
 	return y if z >= 0.0 else 1.0 - y
-
 
 
 # The last word of a name, for short mentions ("Scarlett Brown" -> "Brown"; a "#1234" tag dropped).

@@ -104,7 +104,7 @@ static func _highlights(rows: Array, st: Dictionary, lead: Dictionary, file: Str
 	for r in rows:
 		var s: Dictionary = st.get(r["driver"], {})
 		var g := int(s.get("grid", 0))
-		if g <= 0 or Reports._retired(s.get("status", "")) or int(s.get("inc", 1)) != 0:
+		if g <= 0 or Elo.retired(s.get("status", "")) or int(s.get("inc", 1)) != 0:
 			continue
 		var gain := g - int(r["pos"])
 		if gain >= MIN_CLIMB and gain > int(clean.get("gain", 0)):
@@ -116,7 +116,7 @@ static func _highlights(rows: Array, st: Dictionary, lead: Dictionary, file: Str
 	for r in rows:
 		var s: Dictionary = st.get(r["driver"], {})
 		var g := int(s.get("grid", 0))
-		if g <= 0 or Reports._retired(s.get("status", "")):
+		if g <= 0 or Elo.retired(s.get("status", "")):
 			continue
 		var gain := g - int(r["pos"])
 		if gain >= MIN_CLIMB and gain > int(best.get("gain", 0)):
@@ -270,7 +270,7 @@ static func _surprise(rows: Array, st: Dictionary, file := "", cls := "") -> Dic
 	var best := {}
 	for r in rows:
 		var s: Dictionary = st.get(r["driver"], {})
-		if Reports._retired(s.get("status", "")):
+		if Elo.retired(s.get("status", "")):
 			continue
 		if file != "" and not Elo.settled(file, str(r["driver"]), cls):   # rating still finding its level
 			continue
@@ -301,7 +301,7 @@ static func _surprise_vs(rows: Array, st: Dictionary, fc: Dictionary) -> Diction
 	var best := {}
 	for i in both.size():
 		var r: Dictionary = both[i]
-		if Reports._retired(st.get(r["driver"], {}).get("status", "")):
+		if Elo.retired(st.get(r["driver"], {}).get("status", "")):
 			continue
 		var beat := (i + 1) - int(r["pos"])
 		if beat >= FC_SURPRISE_MIN and beat > int(best.get("beat", 0)):

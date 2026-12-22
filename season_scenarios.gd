@@ -423,7 +423,7 @@ static func requirements(sc: Dictionary) -> Array:
 		# status: the gaps to the others in the fight (top 3 and anyone close)
 		var gaps := []
 		for o in rows.slice(0, 4):
-			if o == c or (not bool(o["alive"]) and o != rows[0]):
+			if o == c or (not bool(o["alive"]) and o != rows[0] and not (ci == 0 and o == rows[1])):
 				continue
 			var g := int(c["points"]) - int(o["points"])
 			gaps.append(("%d ahead of %s" % [g, nm.call(o)]) if g > 0 else (("%d behind %s" % [-g, nm.call(o)]) if g < 0 else "level with %s" % nm.call(o)))

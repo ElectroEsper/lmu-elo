@@ -10,12 +10,14 @@ signal notice(text: String)
 
 # the graphics as listed in the Image menu: grouped by when they are used, A-Z within a group
 const KINDS := [["forecast", "Event predictions", "Race weekend"], ["recap", "Race recap", "Race weekend"],
-	["standings", "Championship standings", "Season"], ["season_recap", "Season recap", "Season"],
+	["result", "Race result", "Race weekend"], ["grid", "Starting grid", "Race weekend"],
+	["standings", "Championship standings", "Season"], ["rounds", "Round by round", "Season"], ["season_recap", "Season recap", "Season"],
 	["season", "Season scenarios", "Season"], ["team_season", "Team scenarios", "Season"], ["teams", "Team standings", "Season"],
-	["driver", "Driver card", "Drivers"], ["ranks", "Driver ranks", "Drivers"], ["story", "Season story", "Drivers"],
+	["driver", "Driver card", "Drivers"], ["ranks", "Driver ranks", "Drivers"], ["h2h", "Head to head", "Drivers"], ["story", "Season story", "Drivers"],
 	["cars", "Car balance", "Tracks & cars"], ["track", "Track card", "Tracks & cars"]]
 const FORMATS := [["Instagram post (1080 x 1350)", Vector2i(1080, 1350)], ["Instagram story (1080 x 1920)", Vector2i(1080, 1920)],
-	["Stream (1920 x 1080)", Vector2i(1920, 1080)]]
+	["Stream (1920 x 1080)", Vector2i(1920, 1080)], ["Stream overlay (see-through)", Vector2i(1920, 1080)]]
+const OVERLAY_FORMAT := 3   # drawn on nothing, for OBS (overlay_pack.gd)
 var UI_CFG: String:
 	get: return AppPaths.file("ui.cfg")
 
@@ -28,10 +30,14 @@ var source_pick := OptionButton.new()   # forecast / season / class / driver, de
 var champ_label := Label.new()
 var champ_pick := OptionButton.new()
 var fc_label := Label.new()
+var vs_label := Label.new()
+var vs_pick := OptionButton.new()       # head to head: the second driver
 var fc_pick := OptionButton.new()       # race recap: the forecast its surprise and forecast line use    # standings: which championship of the season; driver card: which class
-var title_edit := LineEdit.new()
+var builder := GraphicBuilder.new()      # a custom graphic's name and blocks
+var customise := GraphicCustomise.new()  # texts, sections, columns and presets of the kind shown
 var corners_check := CheckBox.new()     # track card: show the detected corner numbers on the map
-var rain_check := CheckBox.new()        # event predictions, mixed weather: the "if it rains" strip
+var oneoff_ticks := HFlowContainer.new()  # track card, one-off event: the classes taking part
+var rain_check := CheckBox.new()        # event predictions, mixed weather: mark what rain changes
 var watch_label := Label.new()
 var watch_pick := OptionButton.new()    # track card: drivers to watch from history or a forecast
 var minutes_label := Label.new()
@@ -45,6 +51,8 @@ var _bg_file := ""                      # its full path ("" = the plain league b
 var bg_dialog := FileDialog.new()
 var tint_slider := HSlider.new()
 var _bg_cache := {}                     # path -> Texture2D
+var _logo_cache := {}      # logo path -> texture (null: unreadable)
+var _logo_warned := false  # the missing-logo notice, once per session
 var _font_cache := {}                   # path -> Font (or null when the file cannot be read)
 var page_label := Label.new()
 var _recap_cache := {}   # season recap, by season, championship and revisions
@@ -63,6 +71,29 @@ var _batch_running := false
 var viewport := SubViewport.new()
 var card := GraphicCard.new()
 var preview := TextureRect.new()
+var backdrop := Backdrop.new()
+
+
+# The preview's background for overlays: where the picture is, and where Broadcast Control draws.
+class Backdrop extends Control:
+	func _draw() -> void:
+		var k := minf(size.x / 1920.0, size.y / 1080.0)
+		var at := (size - Vector2(1920, 1080) * k) / 2.0
+		draw_rect(Rect2(at, Vector2(1920, 1080) * k), Color("56635c"))
+		draw_colored_polygon(PackedVector2Array([at + Vector2(700, 1080) * k, at + Vector2(1500, 1080) * k, at + Vector2(1180, 420) * k, at + Vector2(1060, 420) * k]), Color("6d7276"))
+		draw_rect(Rect2(at, Vector2(1920, 420) * k), Color("8fa3b5"))
+		var font := get_theme_default_font()
+		for g in [[GraphicCard.TOWER, "Broadcast Control: tower"], [GraphicCard.BATTLE, "Broadcast Control: battle box"]]:
+			var r := Rect2(at + g[0].position * k, g[0].size * k)
+			draw_rect(r, Color(0, 0, 0, 0.35))
+			draw_rect(r, Color(1, 1, 1, 0.7), false, 1.0)
+			draw_string(font, r.position + Vector2(8, 20), g[1], HORIZONTAL_ALIGNMENT_LEFT, r.size.x - 12, 12, Color(1, 1, 1, 0.85))
+
+	func _notification(what: int) -> void:
+		if what == NOTIFICATION_RESIZED:
+			queue_redraw()
+
+
 
 
 func _ready() -> void:
@@ -75,18 +106,12 @@ func _ready() -> void:
 	left.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	left.add_theme_constant_override("separation", 10)
 	left_scroll.add_child(left)
-	var last_group := ""
-	for k in KINDS:
-		if k[2] != last_group:
-			kind_pick.add_separator(k[2])
-			last_group = k[2]
-		kind_pick.add_item(k[1])
-		kind_pick.set_item_metadata(kind_pick.item_count - 1, k[0])
+	_fill_kinds()
 	kind_pick.select(kind_index("standings"))   # the first item would be a group title
 	for f in FORMATS:
 		format_pick.add_item(f[0])
-	for pair in [["Image", kind_pick], ["Size", format_pick], [source_label, source_pick], [champ_label, champ_pick], [fc_label, fc_pick]]:
-		var l: Label = pair[0] if pair[0] is Label else _muted(str(pair[0]))
+	for pair in [["Image", kind_pick], ["Size", format_pick], [source_label, source_pick], [champ_label, champ_pick], [fc_label, fc_pick], [vs_label, vs_pick]]:
+		var l: Label = pair[0] if pair[0] is Label else Ui.muted(str(pair[0]))
 		l.theme_type_variation = "Muted"
 		left.add_child(l)
 		var c: Control = pair[1]
@@ -94,15 +119,40 @@ func _ready() -> void:
 		if c is OptionButton:
 			(c as OptionButton).clip_text = true
 		left.add_child(c)
-	left.add_child(_muted("Title (empty = automatic)"))
-	title_edit.placeholder_text = "automatic"
-	left.add_child(title_edit)
+		if c == champ_pick:   # one-off track card: the classes taking part, under the series
+			oneoff_ticks.add_theme_constant_override("h_separation", 10)
+			left.add_child(oneoff_ticks)
+		if c == kind_pick:
+			left.add_child(Ui.row([_new_menu(), Ui.btn("Arrange list...", _arrange),
+				Ui.btn("Import...", builder.pick_import)]))
+	builder.season_now = _season_now
+	builder.courses = _track_courses
+	builder.changed.connect(_render)
+	builder.name_changed.connect(_fill_kinds)
+	builder.added.connect(func(id: String):
+		_fill_kinds()
+		open_kind("custom:" + id))
+	builder.overlay_changed.connect(_match_format)
+	builder.duplicated.connect(func(id: String):
+		_fill_kinds()
+		open_kind("custom:" + id))
+	builder.removed.connect(func(_id):
+		_fill_kinds()
+		open_kind("standings"))
+	left.add_child(builder)
+	customise.open(_kind())
+	customise.changed.connect(_render)
+	customise.convert.connect(_convert)
+	left.add_child(customise)
+	for part in [builder, customise]:
+		part.notice.connect(func(t: String): notice.emit(t))
+	visibility_changed.connect(_flush_edits)
 	minutes_label.text = "Race length"
 	minutes_label.theme_type_variation = "Muted"
 	left.add_child(minutes_label)
 	minutes_spin.min_value = 5
 	minutes_spin.max_value = 1440
-	minutes_spin.step = 5
+	minutes_spin.step = 1
 	minutes_spin.suffix = "min"
 	minutes_spin.tooltip_text = "Sets the laps and pit stops on the card. Starts at the length of the series' last race here."
 	minutes_spin.value_changed.connect(func(_v): _render())
@@ -113,8 +163,8 @@ func _ready() -> void:
 		_save_ui("corner_numbers", on)
 		_render())
 	left.add_child(corners_check)
-	rain_check.text = "\"If it rains\" strip"
-	rain_check.tooltip_text = "Mixed-weather forecasts: under the race results, who gains and who loses the most when rain comes."
+	rain_check.text = "Show what rain changes"
+	rain_check.tooltip_text = "Mixed-weather forecasts: mark the numbers that get better or worse for a driver when it rains (how: Customise > If it rains)."
 	rain_check.button_pressed = true
 	rain_check.toggled.connect(func(on: bool):
 		_save_ui("rain_strip", on)
@@ -141,18 +191,18 @@ func _ready() -> void:
 	left.add_child(notes_edit)
 
 	# background photo: usually a shot of this race's track or cars
-	left.add_child(_muted("Background photo"))
+	left.add_child(Ui.muted("Background photo"))
 	var bg_row := HBoxContainer.new()
 	bg_path.placeholder_text = "none (league colours)"
 	bg_path.editable = false
 	bg_path.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	bg_path.tooltip_text = "A photo shown behind everything, under the league purple. Remembered until you change it."
 	bg_row.add_child(bg_path)
-	bg_row.add_child(_btn("Choose...", func(): bg_dialog.popup_centered_ratio(0.6)))
-	bg_row.add_child(_btn("Clear", func(): _set_background("")))
+	bg_row.add_child(Ui.btn("Choose...", func(): bg_dialog.popup_centered_ratio(0.6)))
+	bg_row.add_child(Ui.btn("Clear", func(): _set_background("")))
 	left.add_child(bg_row)
 	var tint_row := HBoxContainer.new()
-	tint_row.add_child(_muted("Purple tint"))
+	tint_row.add_child(Ui.muted("Purple tint"))
 	tint_slider.min_value = 0.3
 	tint_slider.max_value = 0.95
 	tint_slider.step = 0.05
@@ -201,11 +251,11 @@ func _ready() -> void:
 	batch_box.add_theme_constant_override("separation", 6)
 	var bh := Label.new()
 	bh.text = "ALL DRIVER CARDS OF A CLASS"
-	bh.theme_type_variation = "HeaderSmall"
+	bh.theme_type_variation = "SectionLabel"
 	batch_box.add_child(HSeparator.new())
 	batch_box.add_child(bh)
 	for pair in [["Series", batch_series], ["Class", batch_class], ["Season", batch_season]]:
-		batch_box.add_child(_muted(str(pair[0])))
+		batch_box.add_child(Ui.muted(str(pair[0])))
 		var ob: OptionButton = pair[1]
 		ob.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		ob.clip_text = true
@@ -213,7 +263,7 @@ func _ready() -> void:
 		batch_box.add_child(ob)
 	batch_btn.pressed.connect(_save_batch)
 	batch_box.add_child(batch_btn)
-	var bn := _muted("Each driver who raced that class in the series and season gets a card (with their grades and ratings in that class), saved in one folder, in the size chosen above.")
+	var bn := Ui.muted("Each driver who raced that class in the series and season gets a card (with their grades and ratings in that class), saved in one folder, in the size chosen above.")
 	bn.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	batch_box.add_child(bn)
 	left.add_child(batch_box)
@@ -232,22 +282,31 @@ func _ready() -> void:
 	left.add_child(open_dir)
 
 	kind_pick.item_selected.connect(func(_i):
+		builder.open(_kind())
+		customise.open(_kind())
+		_match_format()
 		_fill_sources()
 		_render())
 	format_pick.item_selected.connect(func(_i): _render())
 	source_pick.item_selected.connect(func(_i):
 		_fill_champs()
+		if _kind().begins_with("custom:"):
+			builder.season_changed()
 		_render())
 	champ_pick.item_selected.connect(func(_i):
+		_fill_oneoff_ticks()
 		if _kind() == "track":
 			_default_minutes()
 		if _kind() == "story":
 			_fill_story_drivers()
+		if _kind() == "h2h":
+			_fill_duel()
 		_render())
 	fc_label.text = "Forecast to judge it on"
 	fc_pick.tooltip_text = "The forecast the biggest surprise and the forecast line come from.\nAutomatic: the forecast saved for this race (surprise from the ratings).\nNone: the ratings only, no forecast line.\nA saved forecast: its expected places and favourite."
 	fc_pick.item_selected.connect(func(_i): _render())
-	title_edit.text_changed.connect(func(_t): _render())
+	vs_label.text = "Against"
+	vs_pick.item_selected.connect(func(_i): _render())
 
 	# the image is drawn off screen at full size; the preview shows it scaled to fit
 	viewport.disable_3d = true
@@ -260,7 +319,18 @@ func _ready() -> void:
 	preview.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	preview.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	preview.texture = viewport.get_texture()
-	add_child(preview)
+	preview.gui_input.connect(_preview_input)
+	# behind a see-through image: a stand-in for the race picture, with Broadcast Control's boxes
+	var stage := Control.new()
+	stage.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	stage.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	add_child(stage)
+	var mix := CanvasItemMaterial.new()   # a see-through viewport holds colours already multiplied by their alpha
+	mix.blend_mode = CanvasItemMaterial.BLEND_MODE_PREMULT_ALPHA
+	preview.material = mix
+	for c in [backdrop, preview]:
+		c.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		stage.add_child(c)
 
 
 func refresh() -> void:
@@ -291,17 +361,39 @@ func open_kind(kind: String) -> void:
 		kind_pick.item_selected.emit(i)
 
 
+# Shows a race's graphic ("result", "recap", "grid"), from the import summary.
+func open_race(kind: String, file: String) -> void:
+	open_kind(kind)
+	for i in source_pick.item_count:
+		if str(source_pick.get_item_metadata(i)) == file:
+			source_pick.select(i)
+			source_pick.item_selected.emit(i)
+			return
+
+
 func _fill_sources() -> void:
 	var keep := source_pick.get_item_text(source_pick.selected) if source_pick.selected >= 0 else ""
 	source_pick.clear()
 	champ_label.visible = false
 	champ_pick.visible = false
-	fc_label.visible = _kind() in ["recap", "story"]
-	fc_pick.visible = _kind() in ["recap", "story"]
+	fc_label.visible = _kind() in ["recap", "story", "h2h"]
+	fc_pick.visible = _kind() in ["recap", "story", "h2h"]
+	vs_label.visible = _kind() == "h2h"
+	vs_pick.visible = _kind() == "h2h"
 	story_btn.visible = _kind() == "story"
-	fc_label.text = "Driver" if _kind() == "story" else "Forecast to judge it on"
+	fc_label.text = "Driver" if _kind() in ["story", "h2h"] else "Forecast to judge it on"
 	if _kind() == "recap":
 		_fill_recap_forecasts()
+	if _kind().begins_with("custom:"):
+		source_label.text = "Season"
+		source_pick.add_item("All seasons")
+		var seasons := Elo.seasons()
+		for i in range(seasons.size() - 1, -1, -1):
+			source_pick.add_item(str(seasons[i]))
+		source_pick.select(1 if source_pick.item_count > 1 else 0)
+		for i in source_pick.item_count:
+			if source_pick.get_item_text(i) == keep:
+				source_pick.select(i)
 	match _kind():
 		"forecast":
 			source_label.text = "Forecast"
@@ -314,26 +406,18 @@ func _fill_sources() -> void:
 				source_pick.add_item("Saved %s: %s, %s" % [Time.get_datetime_string_from_unix_time(int(g[0]["made_at"])).replace("T", " ").left(16),
 					", ".join(classes), str(g[0].get("course", ""))])
 				source_pick.set_item_metadata(source_pick.item_count - 1, i)
-		"standings", "season", "teams", "team_season", "season_recap", "story":
+		"standings", "season", "teams", "team_season", "season_recap", "story", "h2h", "rounds":
 			source_label.text = "Season"
-			var seasons := Elo.seasons()
-			for i in range(seasons.size() - 1, -1, -1):
-				source_pick.add_item(str(seasons[i]))
-			champ_label.text = "Championship"
+			for sea in _championship_seasons():
+				source_pick.add_item(sea)
+			champ_label.text = "Championship" if _kind() != "rounds" else "Series"
 			champ_label.visible = true
 			champ_pick.visible = true
-		"recap":
+		"recap", "result", "grid":
 			source_label.text = "Race"
-			for i in range(Elo.history.size() - 1, -1, -1):   # newest first, races only
-				var h: Dictionary = Elo.history[i]
-				var is_race := false
-				for c in h["changes"]:
-					if c["sess"] == "race":
-						is_race = true
-						break
-				if is_race:
-					source_pick.add_item("%s · %s · %s" % [Elo.season_of(h), Elo.series_of(h), str(h.get("course", h["file"]))])
-					source_pick.set_item_metadata(source_pick.item_count - 1, str(h["file"]))
+			for h in RaceGraphics.events("quali" if _kind() == "grid" else "race"):
+				source_pick.add_item(RaceGraphics.event_label(h))
+				source_pick.set_item_metadata(source_pick.item_count - 1, str(h["file"]))
 			champ_label.text = "Classes"
 			champ_label.visible = true
 			champ_pick.visible = true
@@ -381,6 +465,7 @@ func _fill_sources() -> void:
 	rain_check.visible = _kind() == "forecast"
 	watch_pick.visible = _kind() == "track"
 	notes_edit.visible = _kind() == "track"
+	_fill_oneoff_ticks()
 	_load_notes()
 	if batch_box.visible:
 		_fill_batch()
@@ -396,7 +481,7 @@ func _fill_champs() -> void:
 		_default_minutes()
 		_fill_watch()
 		return
-	if _kind() == "recap":
+	if _kind() in ["recap", "result", "grid"]:
 		_fill_recap_classes()
 		return
 	if _kind() == "cars":   # every season together first: a single season is thin
@@ -412,7 +497,7 @@ func _fill_champs() -> void:
 			if champ_pick.get_item_text(i) == keep_s:
 				champ_pick.select(i)
 		return
-	if not _kind() in ["standings", "season", "teams", "team_season", "season_recap", "story"]:
+	if not _kind() in ["standings", "season", "teams", "team_season", "season_recap", "story", "h2h", "rounds"]:
 		return
 	var keep := champ_pick.get_item_text(champ_pick.selected) if champ_pick.selected >= 0 else ""
 	champ_pick.clear()
@@ -421,6 +506,11 @@ func _fill_champs() -> void:
 	var src := source_pick.get_item_text(source_pick.selected)
 	var champs := Reports.team_points(src) if _kind() in ["teams", "team_season"] else Reports.season_points(src)
 	var keys := champs.keys()
+	if _kind() == "rounds":   # a series: every class of it on one image
+		var seen := {}
+		for k in keys:
+			seen[str(champs[k]["series"])] = true
+		keys = seen.keys()
 	keys.sort()
 	if _kind() == "story" and keys.size() > 1:   # one story across every championship a driver raced
 		keys.push_front(SeasonStory.ALL)
@@ -431,6 +521,8 @@ func _fill_champs() -> void:
 			champ_pick.select(champ_pick.item_count - 1)
 	if _kind() == "story":
 		_fill_story_drivers()
+	if _kind() == "h2h":
+		_fill_duel()
 
 
 # ---------- track card ----------
@@ -464,8 +556,10 @@ func _fill_track_series() -> void:
 	for code in names:
 		if code not in order:
 			order.append(code)
+	if LeagueSettings.ONEOFF not in order:
+		order.append(LeagueSettings.ONEOFF)
 	for code in order:
-		champ_pick.add_item(str(names.get(code, str(code).to_upper())))
+		champ_pick.add_item("One-off event" if code == LeagueSettings.ONEOFF else str(names.get(code, str(code).to_upper())))
 		champ_pick.set_item_metadata(champ_pick.item_count - 1, code)
 		if champ_pick.get_item_text(champ_pick.item_count - 1) == keep:
 			champ_pick.select(champ_pick.item_count - 1)
@@ -570,15 +664,26 @@ func _track_spec() -> Dictionary:
 # classes, one row per class (lap, laps, stops) for a race of `minutes`.
 func track_spec(course: String, series: String, minutes: int, notes := "", watch_src := WATCH_HISTORY) -> Dictionary:
 	var classes: Array = Predict.series_classes(series)   # fastest first
+	if classes.is_empty():   # a one-off with no classes ticked (Predict) and none run yet: the classes with telemetry here
+		for p in TrackStore.list():
+			if str(p["course"]) == course and not classes.has(str(p["class"])):
+				classes.append(str(p["class"]))
+		classes.sort_custom(func(a, b): return Predict.class_rank(str(a)) < Predict.class_rank(str(b)))
 	var rule := LeagueSettings.rules_for(series, 0)
 	var profs := {}    # class -> telemetry profile
+	var any_prof := {}  # any class's telemetry here: the map and length when the event's classes have none
 	for p in TrackStore.list():
-		if str(p["course"]) == course and str(p["class"]) in classes:
-			profs[str(p["class"])] = p
+		if str(p["course"]) == course:
+			if str(p["class"]) in classes:
+				profs[str(p["class"])] = p
+			if any_prof.is_empty() or Predict.class_rank(str(p["class"])) < Predict.class_rank(str(any_prof["class"])):
+				any_prof = p
 	var prof := {}
 	for c in classes:   # the map and length from the fastest class with telemetry
 		if prof.is_empty() and profs.has(c):
 			prof = profs[c]
+	if prof.is_empty():
+		prof = any_prof
 	# grades: one value per class on each line (0 = no data for that class), in the usual order;
 	# the card splits each pip between the classes
 	var per := {}   # trait name -> {class: grade}
@@ -628,8 +733,13 @@ func track_spec(course: String, series: String, minutes: int, notes := "", watch
 	var length := float(prof.get("lap", {}).get("length_m", 0.0)) / 1000.0
 	if length > 0.0:
 		facts.append(["Length", "%.2f km" % length])
-	if prof.has("corners"):
-		facts.append(["Corners", str(prof["corners"].size())])
+	# corners: the most any class's telemetry found here (a slower class can miss a flat-out kink)
+	var n_corners := (prof["corners"] as Array).size() if prof.has("corners") else 0
+	for p in TrackStore.list():
+		if str(p["course"]) == course and p.has("corners"):
+			n_corners = maxi(n_corners, (p["corners"] as Array).size())
+	if n_corners > 0:
+		facts.append(["Corners", str(n_corners)])
 	facts.append(["Race length", "%d min" % minutes])
 	# past winners of the series' classes here, and drivers with this track as a strong spot
 	var winners := []
@@ -662,7 +772,7 @@ func track_spec(course: String, series: String, minutes: int, notes := "", watch
 				watch.append([LeagueSettings.label(c), "%s  %d%%" % [r["name"], roundi(100.0 * float(r["win"]))]])
 	var sname := LeagueSettings.series_name(series)
 	return {"kind": "track", "title": course, "subtitle": "%s · %s" % [sname, " / ".join(PackedStringArray(classes.map(func(c): return LeagueSettings.label(c))))],
-		"map": prof, "facts": facts, "class_rows": rows, "grades": grades, "grade_note": grade_note,
+		"tags": {"track": course, "series": sname}, "map": prof, "facts": facts, "class_rows": rows, "grades": grades, "grade_note": grade_note,
 		"grade_estimates": est_notes, "grade_class": sname, "grade_classes": classes.map(func(c): return LeagueSettings.label(c)), "watch": watch, "watch_title": watch_title, "winners": winners, "notes": notes,
 		"show_stops": bool(rule["pits"]),
 		"accent": LeagueSettings.series_color(series), "empty": classes.is_empty()}
@@ -713,12 +823,18 @@ func _render() -> void:
 	var sp := _spec()
 	sp["size"] = size_px
 	sp["brand"] = _brand()
-	if title_edit.text.strip_edges() != "":
-		sp["title"] = title_edit.text.strip_edges()
 	sp["background"] = _background()
 	sp["tint"] = tint_slider.value
-	card.set_spec(_pretty_spec(sp))
+	var see_through := format_pick.selected == OVERLAY_FORMAT
+	viewport.transparent_bg = see_through
+	backdrop.visible = see_through
+	if see_through:
+		sp["overlay"] = builder.graphic.get("overlay", {"place": "full"}) if _kind().begins_with("custom:") else {"place": "full"}
+		sp["background"] = null
+	card.set_spec(customise.apply(_pretty_spec(sp), _choice()))
 	save_btn.disabled = bool(sp.get("empty", false))
+	if _kind().begins_with("custom:"):
+		_check_overflow.call_deferred()
 	var pages := int(sp.get("pages", 1)) if _kind() in PAGED_KINDS else 1
 	page_label.visible = pages > 1
 	page_pick.visible = pages > 1
@@ -914,25 +1030,63 @@ func _brand() -> Dictionary:
 		"accent": Color.from_string(str(LeagueSettings.get_value("brand_accent")), Color("cdfe02")),
 		"primary": Color.from_string(str(LeagueSettings.get_value("brand_primary")), Color("512f89")),
 		"secondary": Color.from_string(str(LeagueSettings.get_value("brand_secondary")), Color.WHITE),
+		"third": Color.from_string(str(LeagueSettings.get_value("brand_third")), Color("5aa9e6")),
 		"logo": null, "title_font": null}
-	var font_path := str(LeagueSettings.get_value("brand_title_font"))
+	for k in ["background", "panel", "heading", "text", "muted"]:
+		var def := str(LeagueSettings.DEFAULTS["brand_" + k])
+		out[k] = Color.from_string(str(LeagueSettings.get_value("brand_" + k)), Color(def))
+	var font_path := _brand_file("brand_title_font")
 	if font_path != "":
-		if not _font_cache.has(font_path):
+		out["title_font"] = _read_once(_font_cache, font_path, func():
 			var f := FontFile.new()
-			var ok := FileAccess.file_exists(font_path) and f.load_dynamic_font(font_path) == OK
-			_font_cache[font_path] = f if ok else null
-			if not ok:
-				notice.emit("Could not read the title font %s (Settings > Look > Graphics): using the default font." % font_path.get_file())
-		out["title_font"] = _font_cache[font_path]
-	var path := str(LeagueSettings.get_value("brand_logo"))
+			if FileAccess.file_exists(font_path) and f.load_dynamic_font(font_path) == OK:
+				return f
+			notice.emit("Could not read the title font %s (Settings > Look > Graphics): using the default font." % font_path.get_file())
+			return null)
+	var path := _brand_file("brand_logo")
 	if path != "" and FileAccess.file_exists(path):
-		var img := Image.load_from_file(path)
-		if img != null and not img.is_empty():
-			out["logo"] = ImageTexture.create_from_image(img)
+		out["logo"] = _read_once(_logo_cache, path, func():
+			var img := Image.load_from_file(path)
+			return ImageTexture.create_from_image(img) if img != null and not img.is_empty() else null)
+		if out["logo"] == null and not _logo_warned:
+			_logo_warned = true
+			notice.emit("Could not read the logo %s (Settings > Look > Graphics)." % path.get_file())
+	elif path != "" and not _logo_warned:
+		_logo_warned = true
+		notice.emit("The logo file is missing: %s. Choose it again in Settings > Look > Graphics." % path)
 	return out
 
 
+# The league's logo or title font file. One set before 1.3.3 points at the original file: a copy is
+# made in the data folder now and used from then on.
+func _brand_file(key: String) -> String:
+	var path := str(LeagueSettings.get_value(key))
+	if path == "" or not FileAccess.file_exists(path):
+		return path
+	var kept := SettingsView.keep_logo(path)
+	if kept != path:
+		LeagueSettings.save_keys({key: kept})
+	return kept
+
+
+# A file read once and kept; read again when the file itself changed (same name, new picture).
+func _read_once(cache: Dictionary, path: String, read: Callable) -> Variant:
+	var stamp := FileAccess.get_modified_time(path) if FileAccess.file_exists(path) else 0
+	if not cache.has(path) or cache[path][0] != stamp:
+		cache[path] = [stamp, read.call()]
+	return cache[path][1]
+
+
 func _spec() -> Dictionary:
+	if _kind().begins_with("custom:"):
+		var season := source_pick.get_item_text(source_pick.selected) if source_pick.selected > 0 else ""
+		# the graphic as being edited (saved a moment after the last change), so the preview follows
+		var editing := str(builder.graphic.get("id", "")) == _kind().substr(7)
+		var g: Dictionary = builder.graphic if editing else CustomGraphic.find(_kind().substr(7))
+		var csp := CustomGraphic.spec(g, season)
+		if editing and builder.selected >= 0 and builder.selected < (csp["blocks"] as Array).size():
+			csp["blocks"][builder.selected]["selected"] = true
+		return csp
 	match _kind():
 		"forecast":
 			return _forecast_spec()
@@ -950,6 +1104,14 @@ func _spec() -> Dictionary:
 			return _teams_spec()
 		"recap":
 			return _recap_spec()
+		"result":
+			return RaceGraphics.result_spec(_picked(source_pick), _picked(champ_pick))
+		"grid":
+			return RaceGraphics.grid_spec(_picked(source_pick), _picked(champ_pick))
+		"h2h":
+			return RaceGraphics.h2h_spec(_choice(), _picked(champ_pick), _picked(fc_pick), _picked(vs_pick))
+		"rounds":
+			return RaceGraphics.rounds_spec(_choice(), _picked(champ_pick))
 		"ranks":
 			return _ranks_spec()
 		"cars":
@@ -964,6 +1126,26 @@ func _spec() -> Dictionary:
 			var cls := str(champ_pick.get_item_metadata(champ_pick.selected)) if champ_pick.selected >= 0 else ""
 			return _driver_spec(source_pick.get_item_text(source_pick.selected), cls)
 	return {"kind": "standings", "title": "", "rows": [], "empty": true}
+
+
+static func _picked(p: OptionButton) -> String:
+	return str(p.get_item_metadata(p.selected)) if p.selected >= 0 and p.get_item_metadata(p.selected) != null else ""
+
+
+# Head to head: both driver lists, in championship order; the leader against 2nd to begin with.
+func _fill_duel() -> void:
+	var names := RaceGraphics.standing_names(_choice(), _picked(champ_pick))
+	var first := 0
+	for p in [fc_pick, vs_pick]:
+		var keep := _picked(p)
+		p.clear()
+		for i in names.size():
+			p.add_item("P%d  %s" % [i + 1, Elo.pretty(str(names[i]))])
+			p.set_item_metadata(i, str(names[i]))
+		var at := names.find(keep)
+		if names.size() > first:
+			p.select(at if at >= 0 else first)
+		first += 1
 
 
 # ---------- season story ----------
@@ -1031,7 +1213,9 @@ func _story_spec(driver := "") -> Dictionary:
 	var state := "" if bool(st["final"]) else " · so far, R%d of %d" % [st["done"], st["total"]]
 	return {"kind": "story", "empty": false, "title": Elo.pretty(driver),
 		"subtitle": "%s %s story · %s%s" % [season, LeagueSettings.label(str(st["cls"])), _series_name(code), state],
-		"headline": str(st["headline"]["text"]), "tiles": st["tiles"], "rounds": st["rounds"], "beats": st["beats"]}
+		"tags": {"season": season, "class": LeagueSettings.label(str(st["cls"])), "series": _series_name(code)},
+		"headline": str(st["headline"]["text"]), "tiles": st["tiles"], "rounds": st["rounds"], "beats": st["beats"],
+		"stat_pool": RaceGraphics.stats(driver, str(st["cls"]), season, str(st["series"]))}
 
 
 # Every driver of the championship, one image each, in the size chosen.
@@ -1050,6 +1234,7 @@ func _save_stories() -> void:
 	DirAccess.make_dir_recursive_absolute(dir)
 	var size_px: Vector2i = FORMATS[maxi(format_pick.selected, 0)][1]
 	viewport.size = size_px
+	viewport.transparent_bg = false
 	var saved := 0
 	for i in names.size():
 		if shell != null:
@@ -1061,7 +1246,7 @@ func _save_stories() -> void:
 		sp["brand"] = _brand()
 		sp["background"] = _background()
 		sp["tint"] = tint_slider.value
-		card.set_spec(sp)
+		card.set_spec(customise.apply(sp, _choice()))
 		await RenderingServer.frame_post_draw
 		await RenderingServer.frame_post_draw
 		var img := viewport.get_texture().get_image()
@@ -1124,7 +1309,7 @@ func _fill_recap_classes() -> void:
 	for h in Elo.history:
 		if str(h["file"]) == file:
 			for c in h["changes"]:
-				if c["sess"] == "race" and not seen.has(c["cls"]):
+				if c["sess"] == ("quali" if _kind() == "grid" else "race") and not seen.has(c["cls"]):
 					seen[c["cls"]] = true
 	var order: Array = Predict.series_classes("")
 	var cls_list := seen.keys()
@@ -1151,7 +1336,12 @@ func _recap_spec() -> Dictionary:
 	var order: Array = Predict.series_classes(LeagueSettings.series_code(str(rc["series"])))
 	blocks.sort_custom(func(a, b): return (order.find(a["cls_raw"]) if order.has(a["cls_raw"]) else 99) < (order.find(b["cls_raw"]) if order.has(b["cls_raw"]) else 99))
 	var title := "Race recap" if only == "" else "%s race recap" % LeagueSettings.label(only)
-	var sp := {"kind": "recap", "title": title, "subtitle": "%s · Round %d · %s" % [rc["series"], int(rc["round"]), rc["course"]],
+	var sub := "%s · Round %d · %s" % [rc["series"], int(rc["round"]), rc["course"]]
+	if Elo.is_oneoff(str(rc["file"])):   # one-off event: its name, no round
+		var en := Elo.event_name(str(rc["file"]))
+		sub = "%s · %s" % [en if en != "" else "One-off event", rc["course"]]
+	var sp := {"kind": "recap", "title": title, "subtitle": sub,
+		"tags": {"series": str(rc["series"]), "round": str(int(rc["round"])), "track": str(rc["course"]), "class": LeagueSettings.label(only) if only != "" else ""},
 		"blocks": blocks, "per_class": only != "", "empty": blocks.is_empty()}
 	var code := LeagueSettings.series_code(str(rc["series"]))
 	if code != "":
@@ -1221,7 +1411,7 @@ func _season_spec(teams := false) -> Dictionary:
 	var left := int(sc["left"])
 	var sp := {"kind": "season", "title": "%s %s" % [LeagueSettings.label(str(sc["cls"])), what], "team_mode": teams,
 		"subtitle": "%s · %s · %s" % [season, series_name, "season over" if left == 0 else "%d round%s left" % [left, "" if left == 1 else "s"]],
-		"empty": false}
+		"empty": false, "tags": {"season": season, "series": series_name, "class": LeagueSettings.label(str(sc["cls"]))}}
 	sp["accent"] = LeagueSettings.series_color(code)
 	# rounds still to come
 	var rl := []
@@ -1376,7 +1566,8 @@ func _forecast_spec() -> Dictionary:
 	if series_name != "":
 		sub.append(series_name)
 	var sp := {"kind": "forecast", "title": "Event Predictions", "subtitle": " · ".join(sub), "classes": classes, "mode": mode,
-		"weather": weather, "rain": rain, "rain_swing": rain_check.button_pressed and weather == "mixed"}
+		"weather": weather, "rain": rain, "rain_swing": rain_check.button_pressed and weather == "mixed",
+		"rain_style": str(LeagueSettings.get_value("forecast_rain_style"))}
 	if series != "":
 		sp["accent"] = LeagueSettings.series_color(series)
 	return sp
@@ -1396,6 +1587,16 @@ func _standings_spec() -> Dictionary:
 			"dnfs": e.get("dnfs", 0), "races": e.get("races", 0), "by_round": e.get("by_round", []), "ballast": int(e.get("ballast", -1))})
 	var rs: Dictionary = ch.get("rules", LeagueRules.for_season(season, str(ch.get("series", ""))))
 	rows.sort_custom(func(a, b): return Reports.standing_ahead(a, b, rs["tie"]))
+	# Customise columns: rating in the class now, and the team the driver is in this season
+	var team_of := {}
+	for t in LeagueSettings.get_value("teams"):
+		if int(t.get("season", 0)) == LeagueRules.season_number(season) and str(t.get("cls", "")) == str(ch.get("cls", "")) \
+				and LeagueSettings.series_name(str(t.get("series", ""))) == str(ch.get("series", "")):
+			for d in t.get("drivers", []):
+				team_of[str(d)] = str(t.get("name", ""))
+	for r in rows:
+		r["rating"] = int(round(float(Elo.ratings.get("%s|%s|race" % [r["name"], ch.get("cls", "")], {}).get("r", 0.0))))
+		r["team"] = team_of.get(str(r["name"]), "")
 	var drops := LeagueRules.drops_for(rs, int(ch.get("rounds", 0)))
 	var note := "After %d round%s" % [int(ch.get("rounds", 0)), "" if int(ch.get("rounds", 0)) == 1 else "s"]
 	if drops > 0:
@@ -1405,7 +1606,9 @@ func _standings_spec() -> Dictionary:
 	var show_ballast := not LeagueRules.ballast_class(rs, str(ch.get("cls", ""))).is_empty() \
 		and (code == "" or int(ch.get("rounds", 0)) < int(rs["rounds"]))
 	var sp := {"kind": "standings", "title": "%s standings" % LeagueSettings.label(key), "subtitle": season, "rows": rows,
-		"rounds_note": note, "empty": rows.is_empty(), "show_dropped": drops > 0, "show_ballast": show_ballast}
+		"rounds_note": note, "empty": rows.is_empty(), "show_dropped": drops > 0, "show_ballast": show_ballast,
+		"tags": {"season": season, "series": str(ch.get("series", "")), "class": LeagueSettings.label(str(ch.get("cls", ""))),
+			"rounds": str(int(ch.get("rounds", 0)))}}
 	_page_spec(sp, rows.size(), note)
 	if code != "":
 		sp["accent"] = LeagueSettings.series_color(code)
@@ -1439,7 +1642,14 @@ func _ranks_spec() -> Dictionary:
 			if int(data[d]["tier"]) == t and not data[d]["inactive"]:
 				names.append(d)
 		names.sort_custom(func(a, b): return float(data[a]["rating"]) > float(data[b]["rating"]))
-		out.append({"name": tiers[t]["name"], "color": tiers[t]["color"], "drivers": names})
+		var info_rows := []
+		if not (customise.live().get("columns", []) as Array).is_empty():   # figures beside the names
+			for d in names:
+				var rs := RaceGraphics.races_of(str(d), cls)
+				info_rows.append({"rating": str(roundi(float(data[d]["rating"]))), "races": "%d race%s" % [rs.size(), "" if rs.size() == 1 else "s"],
+					"wins": "%d win%s" % [rs.filter(func(r): return int(r["pos"]) == 1).size(), "" if rs.filter(func(r): return int(r["pos"]) == 1).size() == 1 else "s"],
+					"last": "P%d" % int(rs[-1]["pos"]) if not rs.is_empty() else ""})
+		out.append({"name": tiers[t]["name"], "color": tiers[t]["color"], "drivers": names, "info": info_rows})
 	var idle := int(LeagueSettings.get_value("rank_inactive_days"))
 	return {"kind": "ranks", "title": "%s ranks" % LeagueSettings.label(cls), "subtitle": "Active ranked drivers, best rated first",
 		"tiers": out, "rounds_note": ("Drivers who have not raced for %d days are left out." % idle) if idle > 0 else ""}
@@ -1488,7 +1698,7 @@ func _driver_spec(nm: String, cls := "") -> Dictionary:
 		var w := WetWeather.verdict(WetWeather.of(nm, main))
 		if w.contains("in the wet"):
 			wet = w
-	return {"kind": "driver", "title": nm, "subtitle": "Driver card", "ranks": ranks, "stats": stats, "grades": grades,
+	return {"kind": "driver", "title": nm, "subtitle": "Driver card", "ranks": ranks, "stats": stats, "stat_pool": RaceGraphics.stats(nm, main), "grades": grades,
 		"grade_class": main, "strong": strong, "weak": weak, "wet": wet}
 
 
@@ -1509,7 +1719,7 @@ func _pretty_spec(sp: Dictionary) -> Dictionary:
 			for t in out.get("tiers", []):
 				t["drivers"] = t["drivers"].map(func(n): return Elo.pretty(str(n)))
 		"driver":
-			if title_edit.text.strip_edges() == "":
+			if customise.title_edit.text.strip_edges() == "":
 				out["title"] = Elo.pretty(str(out.get("title", "")))
 		"track":
 			for w in out.get("winners", []):
@@ -1538,12 +1748,12 @@ func _background() -> Variant:
 	var path := _bg_file
 	if path == "":
 		return null
-	if not _bg_cache.has(path):
+	return _read_once(_bg_cache, path, func():
 		var img := Image.load_from_file(path) if FileAccess.file_exists(path) else null
-		_bg_cache[path] = ImageTexture.create_from_image(img) if img != null and not img.is_empty() else null
-		if _bg_cache[path] == null:
-			notice.emit("Could not open the background photo %s." % path.get_file())
-	return _bg_cache[path]
+		if img != null and not img.is_empty():
+			return ImageTexture.create_from_image(img)
+		notice.emit("Could not open the background photo %s." % path.get_file())
+		return null)
 
 
 func _save_ui(key: String, value: Variant) -> void:
@@ -1646,7 +1856,7 @@ func _save_batch() -> void:
 		sp["brand"] = _brand()
 		sp["background"] = _background()
 		sp["tint"] = tint_slider.value
-		card.set_spec(_pretty_spec(sp))
+		card.set_spec(customise.apply(_pretty_spec(sp), _choice()))
 		await RenderingServer.frame_post_draw
 		await RenderingServer.frame_post_draw
 		var img := viewport.get_texture().get_image()
@@ -1670,7 +1880,7 @@ func _save_batch() -> void:
 # round 4 recap.
 # Saving again replaces the file of the same name.
 const CATEGORY := {"forecast": "Forecast", "standings": "Standings", "teams": "Standings",
-	"season": "Championship Scenario", "team_season": "Championship Scenario", "season_recap": "Season Recap", "story": "Season Story", "track": "Track", "driver": "Driver Cards", "ranks": "Ranks", "recap": "Recap", "cars": "Car Balance"}
+	"season": "Championship Scenario", "team_season": "Championship Scenario", "season_recap": "Season Recap", "story": "Season Story", "track": "Track", "driver": "Driver Cards", "ranks": "Ranks", "recap": "Recap", "result": "Race Result", "grid": "Starting Grid", "h2h": "Head to Head", "rounds": "Round by Round", "cars": "Car Balance"}
 
 
 static func _slug(s: String) -> String:
@@ -1707,8 +1917,19 @@ func _next_round_folder(code: String, course := "") -> String:
 
 
 func _latest_season() -> String:
+	var list := _championship_seasons()
+	return list[0] if not list.is_empty() else "Season"
+
+
+# Newest first, only seasons with a championship race: a one-off event run before a season starts
+# (s7-x1-r) does not make that season the latest one.
+func _championship_seasons() -> Array:
+	var out := []
 	var seasons := Elo.seasons()
-	return str(seasons.back()) if not seasons.is_empty() else "Season"
+	for i in range(seasons.size() - 1, -1, -1):
+		if not Reports.season_points(str(seasons[i])).is_empty():
+			out.append(str(seasons[i]))
+	return out
 
 
 func _rounds_run(season: String, code: String) -> int:
@@ -1728,6 +1949,10 @@ func _save_target() -> Array:
 	var code := ""
 	var base := kind
 	var next_dir := ""   # set for graphics about the next race (forecast, track, title fight)
+	if kind.begins_with("custom:"):   # <season>/Custom/<its name>.png (an id has a colon: not allowed in a file name)
+		var sea := _season_now()
+		var gname := _slug(str(CustomGraphic.find(kind.substr(7)).get("name", "")))
+		return [_out_dir().path_join(_slug(sea) if sea != "" else "all_seasons").path_join("Custom"), gname if gname != "" else "custom_graphic"]
 	match kind:
 		"standings", "teams", "season", "team_season", "season_recap", "story":
 			season = source_pick.get_item_text(source_pick.selected) if source_pick.selected >= 0 else ""
@@ -1764,6 +1989,21 @@ func _save_target() -> Array:
 			next_dir = _next_round_folder(code, source_pick.get_item_text(source_pick.selected) if source_pick.selected >= 0 else "")
 		"driver":
 			base = _slug(Elo.pretty(source_pick.get_item_text(source_pick.selected))) if source_pick.selected >= 0 else "driver"
+		"result", "grid":
+			var ev := RaceGraphics.event(_picked(source_pick))
+			var only := _picked(champ_pick)
+			base = {"result": "race_result", "grid": "starting_grid"}[kind] if only == "" else "%s_%s" % [_slug(LeagueSettings.label(only)), {"result": "race_result", "grid": "starting_grid"}[kind]]
+			if not ev.is_empty():
+				var sname := Elo.series_of(ev)
+				return [_out_dir().path_join(AppPaths.round_folder(Elo.season_of(ev), RaceGraphics.round_no(ev))).path_join(sname if sname != "" else "League").path_join(CATEGORY[kind]), base]
+		"h2h":
+			season = _choice()
+			code = LeagueSettings.series_code(str(Reports.season_points(season).get(_picked(champ_pick), {}).get("series", "")))
+			base = "%s_vs_%s" % [_slug(Elo.pretty(_picked(fc_pick))), _slug(Elo.pretty(_picked(vs_pick)))]
+		"rounds":
+			season = _choice()
+			code = LeagueSettings.series_code(_picked(champ_pick))
+			base = "%s_round_by_round" % _slug(_picked(champ_pick))
 		"recap":
 			# the race's own round folder: s6_r4/Enduro/Recap/race_recap.png (or gt3_race_recap)
 			var file := str(source_pick.get_item_metadata(source_pick.selected)) if source_pick.selected >= 0 else ""
@@ -1790,10 +2030,11 @@ func _save_target() -> Array:
 func _size_suffix() -> String:
 	var size_px: Vector2i = FORMATS[maxi(format_pick.selected, 0)][1]
 	if size_px.x > size_px.y:
-		return ""
+		return "_overlay" if format_pick.selected == OVERLAY_FORMAT else ""
 	var story := size_px == Vector2i(1080, 1920)
 	if _kind() == "standings" or _kind() == "teams":
-		return "_top15" if story else "_top10"
+		var own := int(customise.live().get("rows", 0))   # rows set under Customise
+		return "_top%d%s" % [own, "_story" if story else ""] if own > 0 else ("_top15" if story else "_top10")
 	return "_story" if story else "_post"
 
 
@@ -1802,6 +2043,7 @@ func _out_dir() -> String:
 
 
 func _save() -> void:
+	builder.selected = -1   # no edit outline on the saved image
 	_render()
 	var pages := int(card.spec.get("pages", 1)) if _kind() in PAGED_KINDS and batch_pages.button_pressed else 1
 	var page_list := range(pages) if pages > 1 else [maxi(page_pick.selected, 0)]
@@ -1824,7 +2066,7 @@ func _save() -> void:
 			_render()
 		await RenderingServer.frame_post_draw
 		await RenderingServer.frame_post_draw
-		var img := viewport.get_texture().get_image()
+		var img := await _straight(viewport.get_texture()) if viewport.transparent_bg else viewport.get_texture().get_image()
 		var page_part := ""
 		if paged:
 			page_part = "_p%d" % (int(p) + 1)
@@ -1846,15 +2088,356 @@ func _save() -> void:
 		notice.emit("Could not save the image (error %d)." % err)
 
 
-func _btn(text: String, action: Callable) -> Button:
-	var b := Button.new()
-	b.text = text
-	b.pressed.connect(action)
-	return b
+# ---------- the Image list: built-in kinds and custom graphics (★), in the league's order ----------
+func _fill_kinds() -> void:
+	var keep := _kind() if kind_pick.selected >= 0 else ""
+	kind_pick.clear()
+	var order: Array = LeagueSettings.get_value("graphic_order") if LeagueSettings.get_value("graphic_order") is Array else []
+	var entries := []   # [id, label, group]
+	for k in KINDS:
+		entries.append([k[0], k[1], k[2]])
+	for g in CustomGraphic.all():
+		entries.append(["custom:" + str(g["id"]), "★ " + str(g.get("name", "Custom graphic")), "Custom"])
+	if order.is_empty():
+		var last_group := ""
+		for e in entries:
+			if e[2] != last_group:
+				kind_pick.add_separator(e[2])
+				last_group = e[2]
+			kind_pick.add_item(e[1])
+			kind_pick.set_item_metadata(kind_pick.item_count - 1, e[0])
+	else:   # arranged: the order saved, anything new at the end
+		entries.sort_custom(func(a, b):
+			var ia := order.find(a[0])
+			var ib := order.find(b[0])
+			return (ia if ia >= 0 else 999) < (ib if ib >= 0 else 999))
+		for e in entries:
+			kind_pick.add_item(e[1])
+			kind_pick.set_item_metadata(kind_pick.item_count - 1, e[0])
+	var i := kind_index(keep) if keep != "" else -1
+	if i >= 0:
+		kind_pick.select(i)
 
 
-func _muted(text: String) -> Label:
-	var l := Label.new()
-	l.text = text
-	l.theme_type_variation = "Muted"
-	return l
+# Arrange list: drag the entries into the order wanted.
+class DragList extends ItemList:
+	func _get_drag_data(at: Vector2) -> Variant:
+		var i := get_item_at_position(at, true)
+		if i < 0:
+			return null
+		var l := Label.new()
+		l.text = get_item_text(i)
+		set_drag_preview(l)
+		return {"drag_item": i}
+
+	func _can_drop_data(_at: Vector2, data: Variant) -> bool:
+		return data is Dictionary and data.has("drag_item")
+
+	func _drop_data(at: Vector2, data: Variant) -> void:
+		var to := get_item_at_position(at, true)
+		if to < 0:
+			to = item_count - 1
+		move_item(int(data["drag_item"]), to)
+		select(to)
+
+
+func _arrange() -> void:
+	var dlg := ConfirmationDialog.new()
+	dlg.title = "Arrange the Image list"
+	dlg.ok_button_text = "Save order"
+	var v := VBoxContainer.new()
+	v.add_child(Ui.muted("Drag the graphics into the order you want. ★ = your custom graphics."))
+	var list := DragList.new()
+	list.custom_minimum_size = Vector2(380, 420)
+	for i in kind_pick.item_count:
+		if kind_pick.is_item_separator(i):
+			continue
+		list.add_item(kind_pick.get_item_text(i))
+		list.set_item_metadata(list.item_count - 1, kind_pick.get_item_metadata(i))
+	v.add_child(list)
+	dlg.add_child(v)
+	dlg.add_button("Back to groups", true, "groups")
+	dlg.custom_action.connect(func(_a):
+		_save_order([])
+		dlg.hide())
+	dlg.confirmed.connect(func():
+		var ids := []
+		for i in list.item_count:
+			ids.append(str(list.get_item_metadata(i)))
+		_save_order(ids))
+	dlg.visibility_changed.connect(func():
+		if not dlg.visible:
+			dlg.queue_free())
+	add_child(dlg)
+	dlg.popup_centered()
+
+
+func _save_order(ids: Array) -> void:
+	LeagueSettings.save_keys({"graphic_order": ids})
+	_fill_kinds()
+
+
+# An overlay opens in the overlay size, anything else out of it.
+func _match_format() -> void:
+	if builder.graphic.has("overlay"):
+		if format_pick.selected != OVERLAY_FORMAT:
+			_format_before = maxi(format_pick.selected, 0)
+			format_pick.select(OVERLAY_FORMAT)
+	elif format_pick.selected == OVERLAY_FORMAT:
+		format_pick.select(_format_before)
+
+
+var _format_before := 0
+
+
+# One published overlay as an image with real transparency (overlay_pack.gd).
+func render_overlay(g: Dictionary) -> Image:
+	var kind := "custom:" + str(g["id"])
+	var sp := CustomGraphic.spec(g, _latest_season())
+	sp["size"] = Vector2i(1920, 1080)
+	sp["brand"] = _brand()
+	sp["background"] = null
+	sp["overlay"] = g["overlay"]
+	viewport.size = sp["size"]
+	viewport.transparent_bg = true
+	card.set_spec(customise.apply_saved(sp, kind))
+	await RenderingServer.frame_post_draw
+	await RenderingServer.frame_post_draw
+	return await _straight(viewport.get_texture())
+
+
+# A see-through viewport's picture with its colours put back to full strength (they come out
+# multiplied by their alpha, which darkens edges in every other program).
+func _straight(tex: Texture2D) -> Image:
+	var vp := SubViewport.new()
+	vp.size = viewport.size
+	vp.transparent_bg = true
+	vp.disable_3d = true
+	vp.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	var t := TextureRect.new()
+	t.texture = tex
+	var sh := Shader.new()
+	sh.code = "shader_type canvas_item;\nrender_mode unshaded, blend_disabled;\nvoid fragment() { vec4 c = texture(TEXTURE, UV); COLOR = vec4(c.a > 0.0 ? c.rgb / c.a : vec3(0.0), c.a); }"
+	var m := ShaderMaterial.new()
+	m.shader = sh
+	t.material = m
+	vp.add_child(t)
+	add_child(vp)
+	await RenderingServer.frame_post_draw
+	await RenderingServer.frame_post_draw
+	var img := vp.get_texture().get_image()
+	vp.queue_free()
+	return img
+
+
+# "+ New custom graphic": blank or from a template.
+func _new_menu() -> MenuButton:
+	var m := MenuButton.new()
+	m.text = "+ New custom graphic"
+	m.flat = false
+	var pop := m.get_popup()
+	for t in GraphicBuilder.TEMPLATES:
+		pop.add_item(t)
+	pop.add_separator("Stream overlay")
+	for t in GraphicBuilder.OVERLAYS:
+		pop.add_item(t)
+	pop.index_pressed.connect(func(i):
+		if i > GraphicBuilder.TEMPLATES.size():
+			new_overlay(pop.get_item_text(i))
+		else:
+			_new_custom(pop.get_item_text(i)))
+	return m
+
+
+# The championship templates start on: the one shown now, else the first of the latest season.
+func _champ_now() -> String:
+	var key := _picked(champ_pick) if _kind() in ["standings", "season", "season_recap", "story", "h2h"] else ""
+	var champs := Reports.season_points(_latest_season())
+	if champs.has(key) or champs.is_empty():
+		return key if champs.has(key) else ""
+	var keys: Array = champs.keys()
+	keys.sort()
+	return str(keys[0])
+
+
+func _new_custom(template := "Blank") -> void:
+	builder.flush()
+	_show_custom(GraphicBuilder.create(template, _champ_now()))
+	builder.name_edit.grab_focus()
+	builder.name_edit.select_all()
+
+
+func new_overlay(template: String) -> void:
+	builder.flush()
+	_show_custom(GraphicBuilder.create_overlay(template, _champ_now()))
+
+
+func _show_custom(id: String, season := "") -> void:
+	_fill_kinds()
+	open_kind("custom:" + id)
+	for i in source_pick.item_count:
+		if season != "" and source_pick.get_item_text(i) == season and source_pick.selected != i:
+			source_pick.select(i)
+			source_pick.item_selected.emit(i)
+
+
+# "Turn into a custom graphic": the graphic shown, as blocks that can each be changed.
+func _convert() -> void:
+	_flush_edits()
+	var g := _to_blocks()
+	if g.is_empty():
+		return
+	var season := str(g["season"])
+	g.erase("season")
+	var id := GraphicBuilder.add(g)
+	_show_custom(id, season)
+	notice.emit("Copied as \"%s\". The original is unchanged." % g["name"])
+
+
+func _to_blocks() -> Dictionary:
+	var sp: Dictionary = card.spec
+	if bool(sp.get("empty", false)):
+		return {}
+	var out := {"name": str(sp["title"]), "champ": "", "race": "", "season": _choice()}
+	var cols = customise.live().get("columns", null)
+	var with := func(b: Dictionary) -> Dictionary:   # the data picked under Customise goes along
+		if cols != null:
+			b["columns"] = (cols as Array).duplicate()
+		return b
+	var shown := int(customise.live().get("rows", 0))
+	match _kind():
+		"result", "grid", "recap":
+			var ev := RaceGraphics.event(_picked(source_pick))
+			out["season"] = Elo.season_of(ev)
+			out["race"] = str(ev["file"])
+			var only := _picked(champ_pick)
+			var of := func(cls: String) -> String: return ("%s %s" % [Elo.series_of(ev), cls]).strip_edges()
+			if only != "" and Reports.season_points(out["season"]).has(of.call(only)):
+				out["champ"] = of.call(only)
+			if _kind() == "result":
+				out["blocks"] = [with.call({"type": "result", "rows": shown})]
+			elif _kind() == "grid":
+				out["blocks"] = [with.call({"type": "grid"})]
+			else:
+				var list := []
+				for cls in RaceGraphics.classes_of(ev, "race"):
+					if only == "" or cls == only:
+						var own: String = of.call(cls) if Reports.season_points(out["season"]).has(of.call(cls)) else ""
+						var race: String = out["race"] if own != "" else ""
+						list.append({"type": "result", "rows": 3, "columns": ["gap", "grid"], "champ": own, "race": race, "heading": LeagueSettings.label(cls)})
+						list.append(with.call({"type": "highlights", "rows": 4, "champ": own, "race": race}))
+						if own == "":   # a one-off: every class is in the first pair
+							list[0]["heading"] = ""
+							break
+				out["blocks"] = list
+		"h2h":
+			out["champ"] = _picked(champ_pick)
+			out["blocks"] = [with.call({"type": "h2h", "a": _picked(fc_pick), "b": _picked(vs_pick), "by_round": true})]
+		"standings":
+			out["champ"] = _picked(champ_pick)
+			out["blocks"] = [with.call({"type": "standings", "rows": shown if shown > 0 else 10})]
+		"rounds":
+			for k in Reports.season_points(_choice()):   # any championship of the series
+				if str(Reports.season_points(_choice())[k]["series"]) == _picked(champ_pick):
+					out["champ"] = k
+			out["blocks"] = [with.call({"type": "rounds", "tiles": true})]
+		"driver", "story":
+			var nm := _story_driver() if _kind() == "story" else source_pick.get_item_text(source_pick.selected)
+			var cls := str(sp.get("grade_class", "")) if _kind() == "driver" else ""
+			out["season"] = _choice() if _kind() == "story" else _latest_season()
+			var champs := Reports.season_points(out["season"])
+			for k in champs:   # the championship the driver raced in
+				if champs[k]["drivers"].has(nm) and (cls == "" or str(champs[k]["cls"]) == cls) and (out["champ"] == "" or k == _picked(champ_pick)):
+					out["champ"] = k
+			if out["champ"] == "":
+				notice.emit("%s raced in no championship of %s, so there is nothing to build blocks from." % [Elo.pretty(nm), out["season"]])
+				return {}
+			var tiles := {"type": "driver", "driver": nm, "grades": _kind() == "driver"}
+			if cols != null and not (cols as Array).has("auto"):
+				tiles["columns"] = (cols as Array).duplicate()
+			out["blocks"] = [tiles, {"type": "driver_rounds", "driver": nm, "heading": "Round by round"}]
+			if _kind() == "story":
+				out["blocks"].push_front({"type": "text", "style": "normal", "text": str(sp.get("headline", ""))})
+				out["blocks"].append({"type": "chart", "champ": "", "top": 5, "heading": "Points"})
+		"ranks":
+			out["season"] = ""
+			var cls := _picked(source_pick)
+			var title := CustomGraphic.champ_table("ranks", {"season": "", "champ": "", "cls": cls})
+			out["blocks"] = [{"type": "table", "report": "ranks", "table": title, "columns": ["Pos", "Driver", "Rank", "Rating"], "sort": "", "desc": true, "rows": 15, "bar": ""}]
+	return out
+
+
+# A click on a block in the picture opens it in the builder.
+func _preview_input(ev: InputEvent) -> void:
+	if not (ev is InputEventMouseButton and ev.pressed and ev.button_index == MOUSE_BUTTON_LEFT) or builder.graphic.is_empty():
+		return
+	var px := Vector2(viewport.size)
+	var k := minf(preview.size.x / px.x, preview.size.y / px.y)
+	var at: Vector2 = (ev.position - (preview.size - px * k) / 2.0) / k
+	for i in card.block_nodes:
+		var n: Control = card.block_nodes[i]
+		if is_instance_valid(n) and n.get_global_rect().has_point(at):
+			builder.select(i)
+			_show_block.call_deferred()
+			return
+
+
+# Scrolls the panel to the block being edited.
+func _show_block() -> void:
+	await get_tree().process_frame
+	var i := builder.selected
+	if i >= 0 and i < builder.block_box.get_child_count():
+		(get_child(0) as ScrollContainer).ensure_control_visible(builder.block_box.get_child(i))
+
+
+# Custom graphics can hold more than the image has room for: say so in the builder.
+func _check_overflow() -> void:
+	await get_tree().process_frame
+	builder.show_overflow(card.overflow())
+
+
+# Edits wait a moment before they are written: write them now (leaving the screen, closing the app).
+func _flush_edits() -> void:
+	builder.flush()
+	customise.flush()
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_CLOSE_REQUEST or what == NOTIFICATION_EXIT_TREE:
+		_flush_edits()
+
+
+func _choice() -> String:
+	return source_pick.get_item_text(source_pick.selected) if source_pick.selected >= 0 else ""
+
+
+# The season picked for a custom graphic ("" = all seasons, the first item).
+func _season_now() -> String:
+	return source_pick.get_item_text(source_pick.selected) if source_pick.selected > 0 else ""
+
+
+# Track card for a one-off event: a tick per class taking part (shared with the Predict screen's
+# one-off ticks, Settings "oneoff_classes"). None ticked: the classes with telemetry at the track.
+func _fill_oneoff_ticks() -> void:
+	Ui.clear(oneoff_ticks)
+	var on_kind := _kind() == "track" and champ_pick.selected >= 0 and str(champ_pick.get_item_metadata(champ_pick.selected)) == LeagueSettings.ONEOFF
+	oneoff_ticks.visible = on_kind
+	if not on_kind:
+		return
+	oneoff_ticks.add_child(Ui.muted("Classes taking part"))
+	var ticked: Array = LeagueSettings.get_value("oneoff_classes")
+	var all := Profiles.classes().duplicate()
+	all.sort_custom(func(a, b): return Predict.class_rank(str(a)) < Predict.class_rank(str(b)))
+	for c in all:
+		var cb := CheckBox.new()
+		cb.text = LeagueSettings.label(str(c))
+		cb.button_pressed = ticked.has(c)
+		cb.toggled.connect(func(t):
+			var list: Array = (LeagueSettings.get_value("oneoff_classes") as Array).duplicate()
+			if t and not list.has(c):
+				list.append(c)
+			elif not t:
+				list.erase(c)
+			LeagueSettings.save_keys({"oneoff_classes": list})
+			_render())
+		oneoff_ticks.add_child(cb)

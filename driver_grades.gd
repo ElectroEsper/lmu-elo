@@ -177,10 +177,10 @@ static func for_class(cls: String) -> Dictionary:
 			var s: Dictionary = stats.get(d, {})
 			var rr: Array = races.get(d, [0, 0])
 			rr[0] += 1
-			if not s.is_empty() and Reports._retired(s.get("status", "")):
+			if not s.is_empty() and Elo.retired(s.get("status", "")):
 				rr[1] += 1
 			races[d] = rr
-			if not s.is_empty() and int(s.get("grid", 0)) > 0 and not Reports._retired(s.get("status", "")):
+			if not s.is_empty() and int(s.get("grid", 0)) > 0 and not Elo.retired(s.get("status", "")):
 				if not starts.has(d):
 					starts[d] = []
 				starts[d].append([int(s["grid"]), int(c["pos"]), _age_weight(Time.get_date_string_from_unix_time(int(ev.get("time", 0))), _ref_day(), HALF_LIFE) if int(ev.get("time", 0)) > 0 else 1.0])
@@ -486,23 +486,6 @@ static func _rank(pool: Dictionary) -> Dictionary:
 		for k in range(i, j + 1):
 			out[names[k]] = {"p": mid / float(maxi(n - 1, 1)), "rank": n - j}
 		i = j + 1
-	return out
-
-
-static func _z(rows: Array, key: String) -> Dictionary:
-	if rows.size() < 2:
-		return {}
-	var mean := 0.0
-	for r in rows:
-		mean += r[key]
-	mean /= rows.size()
-	var sq := 0.0
-	for r in rows:
-		sq += (r[key] - mean) * (r[key] - mean)
-	var sd := sqrt(sq / rows.size())
-	var out := {}
-	for r in rows:
-		out[r["name"]] = 0.0 if sd < 1e-9 else (r[key] - mean) / sd
 	return out
 
 

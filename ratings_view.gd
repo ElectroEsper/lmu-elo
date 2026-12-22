@@ -13,7 +13,7 @@ func _ready() -> void:
 
 func refresh() -> void:
 	var keep := tabs.current_tab
-	_clear(tabs)
+	Ui.clear(tabs)
 	for b in Elo.boards():
 		var rows := []
 		var colours := []
@@ -40,9 +40,3 @@ func refresh() -> void:
 		tabs.add_child(empty)
 		tabs.set_tab_title(0, "Empty")
 	tabs.current_tab = clampi(keep, 0, maxi(tabs.get_tab_count() - 1, 0))
-
-
-func _clear(container: Node) -> void:
-	for c in container.get_children():
-		container.remove_child(c)
-		c.queue_free()

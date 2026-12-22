@@ -9,14 +9,16 @@ extends Control
 ##    ...kind data (see the _build_* functions)}
 ## Layout scales with the width (1080 = 1x) and adapts to portrait (post, story) or landscape (stream).
 
-const BG := Color("120d1d")        # near-black purple, like the league site
-const PANEL := Color("221a36")
-const PANEL_2 := Color("2e2547")
-const TEXT := Color("f4f2f8")
-const MUTED := Color("a39bbd")
-const HEAD := Color("8c60dc")
+# The images' colours: Settings > Look > Graphics (brand_background ...); defaults are the league's
+# near-black purple, like the league site. Set from spec["brand"] in set_spec().
+var BG := Color("120d1d")
+var PANEL := Color("221a36")
+var PANEL_2 := Color("2e2547")   # a raised panel: the panel colour a little lighter
+var TEXT := Color("f4f2f8")
+var MUTED := Color("a39bbd")
+var HEAD := Color("8c60dc")   # section headings
 const RAIN_BLUE := Color("5aa9e6")
-const RAIN_MIN_SWING := 0.02   # win-chance swing (dry runs vs rain runs) worth showing      # section headings (the site's soft purple)
+const RAIN_MIN_SWING := 0.02   # win-chance swing (dry runs vs rain runs) worth showing
 const PODIUM := [Color("eac45a"), Color("c3cad4"), Color("c98a5a")]
 const FONT_NAMES := ["Segoe UI", "Inter", "Roboto", "Noto Sans", "DejaVu Sans", "sans-serif"]
 const TITLE_FONTS := ["Bahnschrift", "Segoe UI", "Inter", "Roboto", "DejaVu Sans", "sans-serif"]
@@ -24,9 +26,11 @@ const TITLE_FONTS := ["Bahnschrift", "Segoe UI", "Inter", "Roboto", "DejaVu Sans
 var spec := {}
 var s := 1.0          # scale: image width / 1080 (portrait) or height / 1080 (landscape)
 var landscape := false
+var overlay := {}     # a stream overlay: {"place", "width", "text" (%), "solid" (%), "title"}; {} = an ordinary image
 var accent := Color("cdfe02")
 var primary := Color("512f89")
 var secondary := Color.WHITE
+var third := Color("5aa9e6")   # the third class on split track grades
 var photo := false    # a background photo is shown: panels become see-through
 var _fonts := {}
 
@@ -42,9 +46,20 @@ func set_spec(new_spec: Dictionary) -> void:
 	size = Vector2(size_px)
 	landscape = size_px.x > size_px.y
 	s = (size_px.y if landscape else size_px.x) / 1080.0
+	overlay = spec.get("overlay", {})
+	if not overlay.is_empty() and str(overlay.get("place", "full")) != "full":
+		s *= clampf(float(overlay.get("text", 100)) / 100.0, 0.5, 1.6)
 	accent = spec.get("accent", spec.get("brand", {}).get("accent", accent))
 	primary = spec.get("brand", {}).get("primary", primary)
 	secondary = spec.get("brand", {}).get("secondary", secondary)
+	third = spec.get("brand", {}).get("third", third)
+	var b: Dictionary = spec.get("brand", {})
+	BG = b.get("background", Color("120d1d"))
+	PANEL = b.get("panel", Color("221a36"))
+	PANEL_2 = Color("2e2547") if PANEL == Color("221a36") else PANEL.lerp(Color.WHITE, 0.05)
+	TEXT = b.get("text", Color("f4f2f8"))
+	MUTED = b.get("muted", Color("a39bbd"))
+	HEAD = b.get("heading", Color("8c60dc"))
 	photo = spec.get("background", null) is Texture2D
 	_build()
 
@@ -53,7 +68,15 @@ func set_spec(new_spec: Dictionary) -> void:
 func _build() -> void:
 	# league purple fading into the dark background (as on the site), a faint accent glow, and
 	# an accent stripe on the left
-	if photo:
+	if not overlay.is_empty() and str(overlay.get("place", "full")) != "full":
+		_build_overlay()
+		return
+	if not overlay.is_empty():   # the whole frame, see-through round the edges
+		var pane := Panel.new()
+		pane.add_theme_stylebox_override("panel", _overlay_box())
+		pane.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT, Control.PRESET_MODE_MINSIZE, int(26 * s))
+		add_child(pane)
+	elif photo:
 		# a race photo filling the image (cropped, never stretched), under the league purple like
 		# the broadcast graphics, darker towards the bottom where the tables are
 		var pic := TextureRect.new()
@@ -83,11 +106,13 @@ func _build() -> void:
 	glow.size = Vector2(size.x * 0.9, size.y * 0.5)
 	glow.position = Vector2(size.x * 0.35, -size.y * 0.15)
 	glow.modulate = Color(accent, 0.10)
-	add_child(glow)
+	if overlay.is_empty():
+		add_child(glow)
 	var stripe := ColorRect.new()
 	stripe.color = accent
 	stripe.size = Vector2(14 * s, size.y)
-	add_child(stripe)
+	if overlay.is_empty():
+		add_child(stripe)
 
 	var margin := MarginContainer.new()
 	margin.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -104,6 +129,8 @@ func _build() -> void:
 	body.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	body.add_theme_constant_override("separation", int(18 * s))
 	col.add_child(body)
+	if str(spec.get("footer", "")) != "":   # Graphics > Customise: a line at the bottom
+		col.add_child(_wrap(_label(str(spec["footer"]), 22, MUTED, "regular")))
 	match str(spec["kind"]):
 		"forecast":
 			_build_forecast(body)
@@ -128,6 +155,128 @@ func _build() -> void:
 			_build_story(body)
 		"cars":
 			_build_cars(body)
+		"custom":
+			_build_custom(body)
+		"result", "grid", "h2h", "rounds":
+			_build_race_kind(body)
+	content = margin
+
+
+# ---------- stream overlays ----------
+# Where an overlay can sit: id -> [name, across (0 left, 1 middle, 2 right), down (0 top, 1 middle, 2 bottom)].
+const PLACES := {"top_left": ["Top left", 0, 0], "top": ["Top, middle", 1, 0], "top_right": ["Top right", 2, 0], "left": ["Left", 0, 1],
+	"center": ["Middle", 1, 1], "right": ["Right", 2, 1], "bottom_left": ["Bottom left", 0, 2], "bottom": ["Bottom, middle", 1, 2],
+	"bottom_right": ["Bottom right", 2, 2], "battle": ["Above the battle box", 1, 2], "full": ["Whole screen", 1, 1]}
+const EDGE := 40            # kept free at the screen's edge, in pixels
+# Broadcast Control's own overlay on a 1920 x 1080 stream, measured on the broadcaster's screenshots.
+const TOWER := Rect2(10, 10, 400, 990)
+const BATTLE := Rect2(512, 888, 1072, 152)
+
+
+func _overlay_box() -> StyleBoxFlat:
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(BG, clampf(float(overlay.get("solid", 92)) / 100.0, 0.2, 1.0))
+	sb.set_corner_radius_all(int(12 * s))
+	sb.border_width_left = int(8 * s)
+	sb.border_color = accent
+	return sb
+
+
+# The width blocks have, in pixels at 1x.
+func full_width() -> float:
+	if not overlay.is_empty() and str(overlay.get("place", "full")) != "full":
+		return (float(overlay.get("width", 620)) - 8.0 * s) / s - 48.0
+	return size.x / s - 140.0
+
+
+# A panel as wide as asked and as tall as its blocks, at its place; the rest stays see-through.
+func _build_overlay() -> void:
+	var place: Array = PLACES.get(str(overlay["place"]), PLACES["top_right"])
+	var area := MarginContainer.new()
+	area.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	for side in ["left", "right", "top", "bottom"]:
+		area.add_theme_constant_override("margin_" + side, EDGE)
+	if str(overlay["place"]) == "battle":   # centred on the battle box, just above it
+		area.add_theme_constant_override("margin_bottom", int(size.y - BATTLE.position.y) + 14)
+		var off := int(BATTLE.get_center().x * 2 - size.x)
+		area.add_theme_constant_override("margin_left", maxi(off, 0))
+		area.add_theme_constant_override("margin_right", maxi(-off, 0))
+	add_child(area)
+	var p := PanelContainer.new()
+	var sb := _overlay_box()
+	sb.content_margin_left = 24 * s + 8 * s
+	sb.content_margin_right = 24 * s
+	sb.content_margin_top = 16 * s
+	sb.content_margin_bottom = 18 * s
+	p.add_theme_stylebox_override("panel", sb)
+	p.custom_minimum_size = Vector2(float(overlay.get("width", 620)), 0)
+	p.size_flags_horizontal = [Control.SIZE_SHRINK_BEGIN, Control.SIZE_SHRINK_CENTER, Control.SIZE_SHRINK_END][place[1]]
+	p.size_flags_vertical = [Control.SIZE_SHRINK_BEGIN, Control.SIZE_SHRINK_CENTER, Control.SIZE_SHRINK_END][place[2]]
+	area.add_child(p)
+	var body := VBoxContainer.new()
+	body.add_theme_constant_override("separation", int(12 * s))
+	p.add_child(body)
+	if bool(overlay.get("title", true)):
+		var head := VBoxContainer.new()
+		head.add_theme_constant_override("separation", 0)
+		head.add_child(_fit(_label(str(spec["title"]).to_upper(), 34, TEXT, "title")))
+		if str(spec.get("subtitle", "")) != "":
+			head.add_child(_fit(_label(str(spec["subtitle"]), 20, MUTED, "regular")))
+		body.add_child(head)
+	_build_custom(body)
+	content = area
+
+
+var content: Control        # everything on the image, for its real height
+var block_nodes := {}       # custom graphics: block number -> what it was drawn in (clicks in the preview)
+
+
+# How far the content runs over the bottom, in pixels at 1x (0 = it fits). Known a frame after drawing.
+func overflow() -> int:
+	return maxi(ceili((content.get_combined_minimum_size().y - size.y) / s), 0) if content != null else 0
+
+
+# The height left under the titles (and over the footer), in pixels at 1x.
+func body_height() -> float:
+	var used := 60.0 + 44.0 + 22.0
+	var logo = spec.get("brand", {}).get("logo", null)
+	var wide: bool = logo is Texture2D and float(logo.get_width()) / maxf(float(logo.get_height()), 1.0) >= 1.6
+	var line := func(kind: String, px: float) -> float: return _font(kind).get_height(int(px * s)) / s
+	var texts := 0.0
+	if str(spec.get("brand", {}).get("name", "")) != "" or wide:
+		texts += maxf(line.call("bold", 26), (96.0 if landscape else 84.0) if wide else 0.0) + 4.0
+	var title := str(spec["title"]).to_upper()
+	var tsize := 72 if landscape else (74 if title.length() <= 26 else (54 if title.length() > 34 else 62))
+	var room := size.x - 140 * s - (152 * s if logo is Texture2D and not wide else 0.0)
+	var lines := 1 if _font("title").get_string_size(title, HORIZONTAL_ALIGNMENT_LEFT, -1, int(tsize * s)).x <= room else 2
+	texts += line.call("title", tsize) * lines
+	if str(spec.get("subtitle", "")) != "":
+		texts += line.call("regular", 30) + 4.0
+	used += maxf(texts, 124.0 if logo is Texture2D and not wide else 0.0)
+	if str(spec.get("footer", "")) != "":
+		used += line.call("regular", 22) * (str(spec["footer"]).count("\n") + 1) + 22.0
+	return size.y / s - used
+
+
+# ---------- race result, starting grid, head to head, round by round (graphic_parts.gd) ----------
+func _build_race_kind(body: VBoxContainer) -> void:
+	if bool(spec.get("empty", false)):
+		return
+	var parts := GraphicParts.new(self)
+	var w := size.x / s - 140.0
+	var h := body_height() - 6.0
+	var cols: Array = spec.get("columns", [])
+	match str(spec["kind"]):
+		"result":
+			var classes: Array = spec["classes"]
+			body.add_child(parts.result(classes, cols, w, h, int(spec.get("rows_shown", 0)),
+				{"top3": 3, "leader": 1, "none": 0}.get(str(spec.get("highlight", "top3")), 3), classes.size() > 1))
+		"grid":
+			body.add_child(parts.grid(spec["classes"], cols, w, h, (spec["classes"] as Array).size() > 1))
+		"h2h":
+			body.add_child(parts.duel(spec["duel"], cols, w, h, not bool(spec.get("no_rounds", false))))
+		"rounds":
+			body.add_child(parts.rounds(spec, cols, w, h, not bool(spec.get("no_tiles", false))))
 
 
 func _header() -> Control:
@@ -196,8 +345,10 @@ func _build_forecast(body: VBoxContainer) -> void:
 		per = 16 if n_cls == 1 else 10
 	if landscape and n_cls == 1:
 		per = 8
-	if bool(spec.get("rain_swing", false)) and not landscape:
-		per -= 1   # room for the "if it rains" strip
+	if n_cls > 1:   # several classes: the top 5 of each, on every size
+		per = 5
+	if n_cls >= 3 and not landscape and str(spec["size"]) != str(Vector2i(1080, 1920)):
+		per = 3   # three classes on a post: no room for 5 each
 	# Event predictions: qualifying (predicted pole) on top, then the race
 	if _pole_strip(body, classes):
 		body.add_child(_label("RACE" + _wx_tag(), 24, MUTED, "bold", 3))
@@ -216,9 +367,12 @@ func _build_forecast(body: VBoxContainer) -> void:
 		var cl := _label(LeagueSettings.label(str(c["cls"])).to_upper(), 36, HEAD.lightened(0.15), "title")
 		cl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		h.add_child(cl)
-		h.add_child(_label("WIN", 24, MUTED, "bold", 2, 150))
-		h.add_child(_label("PODIUM", 24, MUTED, "bold", 2, 130, HORIZONTAL_ALIGNMENT_RIGHT))
-		block.add_child(h)
+		h.add_theme_constant_override("separation", int(20 * s))   # as _forecast_row
+		if not bool(spec.get("no_avg", false)):
+			h.add_child(_rain_head(_label("AVG", 24, MUTED, "bold", 2, _fc_w(90), HORIZONTAL_ALIGNMENT_RIGHT)))
+		h.add_child(_rain_head(_label("WIN", 24, MUTED, "bold", 2, _fc_w(150))))
+		h.add_child(_rain_head(_label("PODIUM", 24, MUTED, "bold", 2, _fc_w(130), HORIZONTAL_ALIGNMENT_RIGHT)))
+		block.add_child(_head_row(h))
 		var rows: Array = c["rows"]
 		var top_win := 0.0
 		for r in rows:
@@ -226,13 +380,13 @@ func _build_forecast(body: VBoxContainer) -> void:
 		for i in mini(per, rows.size()):
 			var r: Dictionary = rows[i]
 			block.add_child(_forecast_row(i, r, top_win))
-	if bool(spec.get("rain_swing", false)):
-		_rain_strip(body, classes)
 
 
 # Top strip: each class's pole. Before quali, the driver most likely on pole and the chance;
 # after quali, the driver who took it. Race-only forecasts have no quali, so no strip.
 func _pole_strip(body: VBoxContainer, classes: Array) -> bool:
+	if bool(spec.get("no_pole", false)):   # hidden in Graphics > Customise
+		return false
 	var mode := int(spec.get("mode", -1))
 	var entries := []   # [class, driver, text under it]
 	for c in classes:
@@ -286,52 +440,14 @@ func _wx_tag() -> String:
 	return ""
 
 
-# Mixed weather: per class, the driver who gains the most win chance when rain comes and the one
-# who loses the most (runs with rain against runs that stayed dry). Small swings are left out.
-func _rain_strip(body: VBoxContainer, classes: Array) -> void:
-	var lines := []   # [class, [[tag, colour, name, dry, rain], ...]]
-	for c in classes:
-		var best := {}
-		var worst := {}
-		for r in c["rows"]:
-			if float(r.get("win_rain", -1.0)) < 0.0:
-				continue
-			var d := float(r["win_rain"]) - float(r["win_dry"])
-			if d > float(best.get("d", RAIN_MIN_SWING)):
-				best = {"d": d, "r": r}
-			if d < float(worst.get("d", -RAIN_MIN_SWING)):
-				worst = {"d": d, "r": r}
-		var items := []
-		if not best.is_empty():
-			items.append(["GAINS", Color("5cd68a"), best["r"]])
-		if not worst.is_empty():
-			items.append(["LOSES", Color("ef6b6b"), worst["r"]])
-		if not items.is_empty():
-			lines.append([c["cls"], items])
-	if lines.is_empty():
-		return
-	body.add_child(_label("IF IT RAINS", 24, MUTED, "bold", 3))
-	var panel := _panel(Color(RAIN_BLUE, 0.14), RAIN_BLUE)
-	panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	body.add_child(panel)
-	var row: Container = HBoxContainer.new() if landscape else VBoxContainer.new()
-	row.add_theme_constant_override("separation", int((36 if landscape else 2) * s))
-	panel.add_child(row)
-	for ln in lines:
-		var block := VBoxContainer.new()
-		block.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		block.add_theme_constant_override("separation", int((2 if landscape else -4) * s))
-		row.add_child(block)
-		for it in ln[1]:
-			var h := HBoxContainer.new()
-			h.add_theme_constant_override("separation", int(14 * s))
-			var cls_txt := LeagueSettings.label(str(ln[0])).to_upper() if it == ln[1][0] else ""
-			h.add_child(_label(cls_txt, 28, HEAD.lightened(0.25), "title", 0, 110))
-			h.add_child(_label(str(it[0]), 20, it[1], "bold", 2, 96))
-			h.add_child(_fit(_label(str(it[2]["name"]), 28 if not landscape else 30, TEXT, "bold")))
-			h.add_child(_label("%d%% → %d%%" % [roundi(100.0 * float(it[2]["win_dry"])), roundi(100.0 * float(it[2]["win_rain"]))],
-				26, MUTED, "regular", 0, 0.0, HORIZONTAL_ALIGNMENT_RIGHT))
-			block.add_child(h)
+# Width of a forecast column (90 AVG, 150 WIN, 130 PODIUM): narrower beside the (±n) slots, more so
+# with two classes side by side, so the names keep their room.
+func _fc_w(full: int) -> float:
+	if not _delta_style():
+		return full
+	if landscape and (spec.get("classes", []) as Array).size() > 1:
+		return {90: 62, 150: 96, 130: 112}[full]
+	return 120 if full == 150 else full
 
 
 func _forecast_row(i: int, r: Dictionary, top_win: float) -> Control:
@@ -341,33 +457,145 @@ func _forecast_row(i: int, r: Dictionary, top_win: float) -> Control:
 	row.add_theme_constant_override("separation", int(20 * s))
 	panel.add_child(row)
 	row.add_child(_label("P%d" % (i + 1), 34, tint if i < 3 else MUTED, "title", 0, 76))
-	var who := _label(str(r["name"]), 34, TEXT, "bold")
+	var nm := str(r["name"])
+	if _delta_style():   # the (±n) slots take room: "Dakota Botello" -> "D. Botello"
+		var parts := nm.split(" ", false)
+		if parts.size() > 1 and parts[0].length() > 1:   # ("P Thomas" is short already)
+			nm = parts[0].left(1) + ". " + " ".join(parts.slice(1))
+	var who := _label(nm, 34, TEXT, "bold")
 	who.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	who.clip_text = true
 	who.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	row.add_child(who)
+	# average finish over every simulated race: the order is by it, so a driver with a high win
+	# chance but more bad days (retirements, traffic) can sit below one who finishes well every time
+	if not bool(spec.get("no_avg", false)):
+		var ep := float(r.get("exp_pos", 0.0))
+		var avg_cell := _label(("%.1f" % ep) if ep > 0.0 else "-", 30, TEXT, "bold", 0, _fc_w(90), HORIZONTAL_ALIGNMENT_RIGHT)
+		row.add_child(_with_rain(avg_cell, r, "pos"))
 	# win chance: a bar scaled to the favourite, with the number on it
 	var bar_box := Control.new()
-	bar_box.custom_minimum_size = Vector2(150, 40) * s
+	var bw := _fc_w(150)
+	var bh := 40.0
+	bar_box.custom_minimum_size = Vector2(bw, bh) * s
 	var bar := ColorRect.new()
 	bar.color = Color(accent, 0.85)
-	bar.size = Vector2(150 * s * clampf(float(r["win"]) / maxf(top_win, 0.01), 0.04, 1.0), 40 * s)
+	bar.size = Vector2(bw * s * clampf(float(r["win"]) / maxf(top_win, 0.01), 0.04, 1.0), bh * s)
 	bar_box.add_child(bar)
 	# the number sits on the bar: dark on a light accent (lime), light on a dark one
-	var on_bar := Color("120d1d") if accent.get_luminance() > 0.55 and float(r["win"]) / maxf(top_win, 0.01) > 0.35 else TEXT
+	var on_bar := BG if accent.get_luminance() > 0.55 and float(r["win"]) / maxf(top_win, 0.01) > 0.35 else TEXT
 	var pct := _label("%d%%" % roundi(100.0 * float(r["win"])), 28, on_bar, "bold")
+	var wway := _rain_way(r, "win") if str(spec.get("rain_style", "colour")) != "delta" else 0
+	if wway != 0:   # rain: the number itself, with a small arrow (dark on a light bar, as on_bar)
+		pct.text = ("▲ " if wway > 0 else "▼ ") + pct.text
+		if on_bar != BG:
+			pct.add_theme_color_override("font_color", Color("5cd68a") if wway > 0 else Color("ef6b6b"))
 	pct.position = Vector2(10 * s, 0)
-	pct.size = Vector2(140 * s, 40 * s)
+	pct.size = Vector2(140 * s, bh * s)
 	pct.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	bar_box.add_child(pct)
-	row.add_child(bar_box)
-	row.add_child(_label("%d%%" % roundi(100.0 * float(r["podium"])), 30, MUTED, "bold", 0, 130, HORIZONTAL_ALIGNMENT_RIGHT))
+	row.add_child(_with_rain(bar_box, r, "win") if _delta_style() else bar_box)
+	row.add_child(_with_rain(_label("%d%%" % roundi(100.0 * float(r["podium"])), 30, MUTED, "bold", 0, _fc_w(130), HORIZONTAL_ALIGNMENT_RIGHT), r, "pod"))
 	return panel
+
+
+const RAIN_MIN_POS := 0.3   # average-finish swing (places) worth showing
+
+# "(−2)": by how much the number moves if it rains (the rain runs against all of them), small,
+# green when that is better for the driver, red when worse.
+func _rain_delta(r: Dictionary, what: String, way: int) -> Label:
+	var wet := float(r.get(what + "_rain", 0.0))
+	var all := float(r.get("exp_pos" if what == "pos" else ("win" if what == "win" else "podium"), 0.0))
+	var d := wet - all
+	if (absf(d) < 0.05) if what == "pos" else (roundi(100.0 * d) == 0):
+		return _label("", 16, MUTED, "bold")   # would read (+0)
+	var txt := ("%+.1f" % d) if what == "pos" else ("%+d" % roundi(100.0 * d))
+	txt = txt.replace("-", "−")
+	var l := _label("(%s)" % txt, 16, Color("5cd68a") if way > 0 else Color("ef6b6b"), "bold")
+	l.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	return l
+
+
+# Headings stay as they are: the rain shows on the numbers themselves (_with_rain).
+func _rain_head(l: Control) -> Control:
+	if not _delta_style():
+		return l
+	var box := HBoxContainer.new()   # as _with_rain: the heading, then the (±n) slot
+	box.add_theme_constant_override("separation", int(4 * s))
+	box.add_child(l)
+	box.add_child(_label("", 16, MUTED, "bold", 0, DELTA_W))
+	return box
+
+
+# "If it rains" (Mixed weather): the number itself turns green with a small ▲ when the driver does
+# better in the runs that saw rain, red with a ▼ when worse; unchanged when the rain hardly moves
+# it. what: "win" / "pod" (chances, higher is better) or "pos" (average finish, lower is better).
+func _rain_way(r: Dictionary, what: String) -> int:
+	if not bool(spec.get("rain_swing", false)):
+		return 0
+	var wet := float(r.get(what + "_rain", -1.0))
+	var dry := float(r.get(what + "_dry", -1.0))
+	if wet < 0.0 or dry < 0.0 or absf(dry - wet) < (RAIN_MIN_POS if what == "pos" else RAIN_MIN_SWING):
+		return 0
+	if r.has("rain_sure"):   # only swings beyond the simulation's own chance
+		if not (r["rain_sure"] as Array).has(what):
+			return 0
+	elif absf(dry - wet) < 2.0 * RAIN_MIN_SWING:   # forecasts saved before 1.3.5: only the clear ones
+		return 0
+	var better := (dry - wet) if what == "pos" else (wet - dry)
+	return 1 if better > 0.0 else -1
+
+
+func _delta_style() -> bool:
+	return bool(spec.get("rain_swing", false)) and str(spec.get("rain_style", "colour")) == "delta"
+
+
+const DELTA_W := 52   # the (±n) slot beside a number: always there, so every column lines up
+
+
+func _with_rain(cell: Control, r: Dictionary, what: String) -> Control:
+	var way := _rain_way(r, what)
+	if _delta_style():   # a small (±n) in a fixed slot beside the number (empty when rain hardly moves it)
+		var box := HBoxContainer.new()
+		box.add_theme_constant_override("separation", int(4 * s))
+		box.add_child(cell)
+		var d: Label = _rain_delta(r, what, way) if way != 0 else _label("", 16, MUTED, "bold")
+		d.custom_minimum_size = Vector2(DELTA_W * s, 0)
+		d.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+		box.add_child(d)
+		return box
+	if way == 0:
+		return cell
+	if not cell is Label:
+		return cell
+	var l := cell as Label
+	l.text = ("▲ " if way > 0 else "▼ ") + l.text
+	l.add_theme_color_override("font_color", Color("5cd68a") if way > 0 else Color("ef6b6b"))
+	return l
 
 
 # ---------- race recap ----------
 # All classes: one column per class (stream) or stacked (post / story), compact. One class: a big
 # podium, the highlights as tiles, and the storylines in an accent panel.
+# Highlights a recap can show: id -> [name in the lists, the tags it covers]
+const HIGHLIGHTS := {"clean": ["Clean race", ["CLEAN RACE"]], "cleancharge": ["Clean charger", ["CLEAN CHARGER"]], "charge": ["Hard charger", ["HARD CHARGER"]],
+	"surprise": ["Biggest surprise", ["BIGGEST SURPRISE"]], "first": ["First win, podium or personal best", ["FIRST WIN", "FIRST PODIUM", "PERSONAL BEST"]],
+	"record": ["Lap record", ["LAP RECORD", "RACE LAP RECORD"]], "lead": ["Fight for the lead", ["LEAD BATTLE", "LIGHTS TO FLAG"]],
+	"strategy": ["Strategy", ["STRATEGY"]], "fastest": ["Fastest lap", ["FASTEST LAP"]], "mover": ["Rating mover", ["RATING MOVER"]]}
+
+
+# The highlights picked, in the order picked (null = all, in their usual order).
+static func pick_highlights(list: Array, ids: Variant) -> Array:
+	if ids == null:
+		return list
+	var out := []
+	for id in ids:
+		for h in list:
+			if (HIGHLIGHTS.get(id, ["", []])[1] as Array).has(str(h["tag"])):
+				out.append(h)
+	return out
+
+
 func _build_recap(body: VBoxContainer) -> void:
 	var blocks: Array = spec.get("blocks", [])
 	var one := bool(spec.get("per_class", false))
@@ -396,7 +624,7 @@ func _build_recap(body: VBoxContainer) -> void:
 				row.add_child(_label(str(p["note"]), 24 if one else 22, MUTED, "regular", 0, 0.0, HORIZONTAL_ALIGNMENT_RIGHT))
 			col.add_child(panel)
 		# highlights: tiles for one class, short lines for all classes
-		var hl: Array = b["highlights"]
+		var hl: Array = pick_highlights(b["highlights"], spec.get("columns", null))
 		if one and not hl.is_empty():
 			col.add_child(_label("HIGHLIGHTS", 24, MUTED, "bold", 3))
 			var grid := GridContainer.new()
@@ -415,14 +643,20 @@ func _build_recap(body: VBoxContainer) -> void:
 				tb.add_child(_label(str(h["text"]), 24, MUTED, "regular"))
 				grid.add_child(tp)
 		else:
-			for h in hl.slice(0, 6 if landscape else 4):   # in order of priority: clean racing first
+			# in order of priority: clean racing first; three classes on a portrait image: room for 2
+			var n_hl := 6 if landscape else (2 if blocks.size() >= 3 and str(spec["size"]) != str(Vector2i(1080, 1920)) else 4)
+			if spec.has("columns"):   # picked by hand: all of them
+				n_hl = hl.size()
+			for h in hl.slice(0, n_hl):
 				var hr := HBoxContainer.new()
 				hr.add_theme_constant_override("separation", int(12 * s))
 				hr.add_child(_label(str(h["tag"]), 20, accent, "bold", 2, 214))
 				hr.add_child(_fit(_label("%s  ·  %s" % [h["name"], h["text"]], 24, TEXT, "regular")))
 				col.add_child(hr)
 		# storylines: pole, championship, forecast
-		var lines: Array = b["lines"]
+		var lines: Array = (b["lines"] as Array).filter(func(ln):
+			var what := "pole" if str(ln).begins_with("Pole:") else ("forecast" if str(ln).begins_with("Forecast") else "champ")
+			return not bool(spec.get("no_line_" + what, false)))
 		if not lines.is_empty():
 			if one:
 				var lp := _panel(Color(accent, 0.12), accent)
@@ -433,7 +667,7 @@ func _build_recap(body: VBoxContainer) -> void:
 					lb.add_child(_wrap(_label(str(ln), 28, TEXT, "regular")))
 				col.add_child(lp)
 			else:
-				for ln in lines:
+				for ln in lines.slice(0, 1 if blocks.size() >= 3 and not landscape else lines.size()):
 					col.add_child(_wrap(_label(str(ln), 22, MUTED, "regular")))
 
 
@@ -518,6 +752,8 @@ func _recap_timeline(body: VBoxContainer) -> void:
 	chart.text_color = TEXT
 	chart.muted = MUTED
 	chart.mark_color = accent
+	if "panel" in chart:
+		chart.panel = PANEL
 	body.add_child(chart)
 	var turn: Dictionary = spec.get("turning", {})
 	if not turn.is_empty():
@@ -639,6 +875,24 @@ const STORY_DOWN := Color("ef6a6a")
 var _only_raced := false   # set while the compact story's charts are made
 
 
+# The tiles picked under Customise; "auto" fills up (to five) with the season's strongest facts.
+func _story_tiles() -> Array:
+	var auto: Array = spec.get("tiles", [])
+	var pool: Dictionary = spec.get("stat_pool", {})
+	if not spec.has("columns") or pool.is_empty() or auto.is_empty():
+		return auto
+	var out := []
+	for k in spec["columns"]:
+		if k == "auto":
+			for t in auto:
+				var said := out.any(func(x): return str(x["label"]).to_lower() == str(t["label"]).to_lower())
+				if not said and out.size() < maxi(5, (spec["columns"] as Array).size()):
+					out.append(t)
+		elif pool.has(k):
+			out.append({"value": pool[k]["value"], "label": str(pool[k]["label"]).to_lower(), "line": ""})
+	return out
+
+
 func _build_story(body: VBoxContainer) -> void:
 	if bool(spec.get("empty", false)):
 		return
@@ -646,7 +900,7 @@ func _build_story(body: VBoxContainer) -> void:
 	var tiles := HBoxContainer.new()
 	tiles.add_theme_constant_override("separation", int(12 * s))
 	body.add_child(tiles)
-	for t in spec.get("tiles", []):
+	for t in _story_tiles():
 		var tp := _panel(PANEL, Color(0, 0, 0, 0))
 		tp.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		var tb := VBoxContainer.new()
@@ -711,7 +965,7 @@ func _build_story(body: VBoxContainer) -> void:
 			"colour: series  ·  hollow: grid", 1.8 if tall else 1.25))
 	else:
 		charts.add_child(_story_chart("rounds", "ROUND BY ROUND", "hollow: grid  ·  solid: finish", 1.8 if tall else 1.25))
-	if paced >= 3:   # fewer race paces than that make a near-empty chart
+	if paced >= 3 and not bool(spec.get("no_pace", false)):   # fewer race paces than that make a near-empty chart
 		charts.add_child(_story_chart("multipace" if combined else "pace", "RACE PACE VS THE GRID", "faster than the class's middle driver", 1.0))
 	_only_raced = false
 	var beats: BoxContainer = VBoxContainer.new() if side else HBoxContainer.new()
@@ -898,8 +1152,8 @@ func _build_season(body: VBoxContainer) -> void:
 	head.add_child(dl)
 	head.add_child(_label("POINTS", 22, MUTED, "bold", 2, 100, HORIZONTAL_ALIGNMENT_RIGHT))
 	head.add_child(_label("MAX", 22, MUTED, "bold", 2, 80, HORIZONTAL_ALIGNMENT_RIGHT))
-	head.add_child(_label("TITLE", 22, MUTED, "bold", 2, 200, HORIZONTAL_ALIGNMENT_RIGHT))
-	left_col.add_child(head)
+	head.add_child(_label("TITLE", 22, MUTED, "bold", 2, 200, HORIZONTAL_ALIGNMENT_LEFT))   # the bar starts at the column's left
+	left_col.add_child(_head_row(head))
 	var rows: Array = spec.get("rows", [])
 	var top := 0.0
 	for r in rows:
@@ -956,6 +1210,16 @@ func _wrap(l: Label) -> Label:
 
 # ---------- standings ----------
 # spec["rows"] = [{"name", "points", "wins", "pod", "races", "dropped"}], best first; spec["rounds_note"]
+# Standings columns between the driver and the points: [header, short header, width, tight width].
+# Graphics > Customise can pick and order them (spec["columns"]); the default is gap, wins, podiums,
+# then dropped and ballast when the championship has them.
+const STANDING_COLS := {"gap": ["GAP", "GAP", 70, 58], "wins": ["WINS", "WIN", 84, 66], "pod": ["PODIUMS", "POD", 124, 70],
+	"drop": ["DROPPED", "DROP", 124, 78], "kg": ["BALLAST", "BALLAST", 124, 110], "poles": ["POLES", "POL", 90, 66],
+	"p2": ["2NDS", "2ND", 84, 62], "p3": ["3RDS", "3RD", 84, 62], "races": ["RACES", "RAC", 90, 66], "dnfs": ["DNFS", "DNF", 84, 62],
+	"avg": ["AVG", "AVG", 90, 72], "last3": ["LAST 3", "LAST 3", 190, 150], "rating": ["RATING", "ELO", 110, 84],
+	"team": ["TEAM", "TEAM", 170, 130]}
+
+
 func _build_standings(body: VBoxContainer) -> void:
 	var rows: Array = spec.get("rows", [])
 	var per := 10
@@ -967,39 +1231,43 @@ func _build_standings(body: VBoxContainer) -> void:
 	if int(spec.get("per_page", 0)) > 0:
 		per = int(spec["per_page"])
 		first = int(spec.get("page", 0)) * per
+	elif int(spec.get("rows_shown", 0)) > 0:   # Graphics > Customise
+		per = int(spec["rows_shown"])
 	var show_dropped := bool(spec.get("show_dropped", false))
 	var show_ballast := bool(spec.get("show_ballast", false)) and not bool(spec.get("team_mode", false))
-	# column widths; portrait images with every column get short headers so names keep their room
-	var tight := not landscape and show_dropped and show_ballast
-	var W := {"gap": 70, "wins": 84, "pod": 124, "drop": 124, "kg": 124, "pts": 120} if not tight else \
-		{"gap": 58, "wins": 66, "pod": 70, "drop": 78, "kg": 110, "pts": 90}
+	var cols: Array = spec.get("columns", ["gap", "wins", "pod", "drop", "kg"])
+	var team := bool(spec.get("team_mode", false))
+	cols = cols.filter(func(c): return STANDING_COLS.has(c) and (c != "drop" or show_dropped) and (c != "kg" or show_ballast) and (not c in ["last3", "rating", "team"] or not team))
+	var hl := str(spec.get("highlight", "top3"))   # top3 / leader / none
+	var lit := 3 if hl == "top3" else (1 if hl == "leader" else 0)
+	# column widths; portrait images with many columns get short headers so names keep their room
+	var tight := not landscape and cols.size() >= 5
 	var h := HBoxContainer.new()
-	var spacer := _label("", 22, MUTED, "bold", 0, 60)
+	h.add_theme_constant_override("separation", int(14 * s))   # as the rows below
+	var spacer := _label("", 22, MUTED, "bold", 0, 40)
 	h.add_child(spacer)
 	var dl := _label("TEAM" if bool(spec.get("team_mode", false)) else "DRIVER", 24, MUTED, "bold", 2)
 	dl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	h.add_child(dl)
-	h.add_child(_label("GAP", 22, MUTED, "bold", 2, W["gap"], HORIZONTAL_ALIGNMENT_RIGHT))
-	h.add_child(_label("WINS" if not tight else "WIN", 22, MUTED, "bold", 2, W["wins"], HORIZONTAL_ALIGNMENT_RIGHT))
-	h.add_child(_label("PODIUMS" if not tight else "POD", 22, MUTED, "bold", 2, W["pod"], HORIZONTAL_ALIGNMENT_RIGHT))
-	if show_dropped:
-		h.add_child(_label("DROPPED" if not tight else "DROP", 22, MUTED, "bold", 2, W["drop"], HORIZONTAL_ALIGNMENT_RIGHT))
-	if show_ballast:   # success ballast carried into the next race
-		h.add_child(_label("BALLAST", 22, MUTED, "bold", 2, W["kg"], HORIZONTAL_ALIGNMENT_RIGHT))
-	h.add_child(_label("POINTS" if not tight else "PTS", 22, MUTED, "bold", 2, W["pts"], HORIZONTAL_ALIGNMENT_RIGHT))
-	body.add_child(h)
+	for c in cols:
+		var d: Array = STANDING_COLS[c]
+		h.add_child(_label(d[1] if tight else d[0], 22, MUTED, "bold", 2, d[3] if tight else d[2], HORIZONTAL_ALIGNMENT_RIGHT))
+	var w_pts := 90 if tight else 120
+	h.add_child(_label("POINTS" if not tight else "PTS", 22, MUTED, "bold", 2, w_pts - 20, HORIZONTAL_ALIGNMENT_RIGHT))
+	body.add_child(_head_row(h))
 	var leader := float(rows[0]["points"]) if not rows.is_empty() else 0.0
 	var list := VBoxContainer.new()
 	list.add_theme_constant_override("separation", int((6 if per > 8 and landscape else 10) * s))
 	body.add_child(list)
 	for i in range(first, mini(first + per, rows.size())):
 		var r: Dictionary = rows[i]
-		var tint: Color = PODIUM[i] if i < 3 else PANEL
-		var panel := _panel(Color(tint, 0.18) if i < 3 else PANEL, tint if i < 3 else Color(0, 0, 0, 0))
+		var on := i < lit
+		var tint: Color = PODIUM[i] if on else PANEL
+		var panel := _panel(Color(tint, 0.18) if on else PANEL, tint if on else Color(0, 0, 0, 0))
 		var row := HBoxContainer.new()
 		row.add_theme_constant_override("separation", int(14 * s))
 		panel.add_child(row)
-		row.add_child(_label(str(i + 1), 34, tint if i < 3 else MUTED, "title", 0, 40))
+		row.add_child(_label(str(i + 1), 34, tint if on else MUTED, "title", 0, 40))
 		if r.has("members"):   # team standings: the team, then its drivers in small type
 			# landscape: drivers beside the team name; portrait (narrow): on a line below it
 			var cell: BoxContainer = HBoxContainer.new() if landscape else VBoxContainer.new()
@@ -1013,20 +1281,305 @@ func _build_standings(body: VBoxContainer) -> void:
 		else:
 			var who := _fit(_label(str(r["name"]), 34, TEXT, "bold"))
 			row.add_child(who)
-		row.add_child(_label("-%d" % roundi(leader - float(r["points"])) if i > 0 else "", 24, MUTED, "regular", 0, W["gap"], HORIZONTAL_ALIGNMENT_RIGHT))
-		row.add_child(_label(str(int(r["wins"])), 30, TEXT, "bold", 0, W["wins"], HORIZONTAL_ALIGNMENT_RIGHT))
-		row.add_child(_label(str(int(r["pod"])), 30, TEXT, "bold", 0, W["pod"], HORIZONTAL_ALIGNMENT_RIGHT))
-		if show_dropped:   # points the dropped round(s) took off the total ("-" when nothing scored was dropped)
-			var dp := int(r.get("dropped", 0))
-			row.add_child(_label("-%d" % dp if dp > 0 else "-", 26, MUTED, "regular", 0, W["drop"], HORIZONTAL_ALIGNMENT_RIGHT))
-		if show_ballast:
-			var kg := int(r.get("ballast", 0))
-			row.add_child(_label("%d kg" % kg if kg > 0 else "-", 26, TEXT if kg > 0 else MUTED, "bold" if kg > 0 else "regular",
-				0, W["kg"], HORIZONTAL_ALIGNMENT_RIGHT))
-		row.add_child(_label(str(int(r["points"])), 36, accent if i == 0 else TEXT, "title", 0, W["pts"] - 20, HORIZONTAL_ALIGNMENT_RIGHT))
+		for c in cols:
+			var d: Array = STANDING_COLS[c]
+			var w: int = d[3] if tight else d[2]
+			match c:
+				"gap":
+					row.add_child(_label("-%d" % roundi(leader - float(r["points"])) if i > 0 else "", 24, MUTED, "regular", 0, w, HORIZONTAL_ALIGNMENT_RIGHT))
+				"drop":   # points the dropped round(s) took off the total ("-" when nothing scored was dropped)
+					var dp := int(r.get("dropped", 0))
+					row.add_child(_label("-%d" % dp if dp > 0 else "-", 26, MUTED, "regular", 0, w, HORIZONTAL_ALIGNMENT_RIGHT))
+				"kg":
+					var kg := int(r.get("ballast", 0))
+					row.add_child(_label("%d kg" % kg if kg > 0 else "-", 26, TEXT if kg > 0 else MUTED, "bold" if kg > 0 else "regular",
+						0, w, HORIZONTAL_ALIGNMENT_RIGHT))
+				"avg":
+					var n := int(r.get("races", 0))
+					row.add_child(_label("%.1f" % (float(r["points"]) / n) if n > 0 else "-", 26, MUTED, "regular", 0, w, HORIZONTAL_ALIGNMENT_RIGHT))
+				"team":
+					row.add_child(_fit(_label(str(r.get("team", "")) if str(r.get("team", "")) != "" else "-", 22, MUTED, "regular", 0, w, HORIZONTAL_ALIGNMENT_RIGHT)))
+				"rating":
+					var rt := int(r.get("rating", 0))
+					row.add_child(_label(str(rt) if rt > 0 else "-", 26, MUTED, "regular", 0, w, HORIZONTAL_ALIGNMENT_RIGHT))
+				"last3":
+					var bits := PackedStringArray()
+					for b in (r.get("by_round", []) as Array).slice(-3):
+						bits.append("P%d" % int(b.get("pos", 0)) if int(b.get("pos", 0)) > 0 else "-")
+					row.add_child(_label("  ".join(bits) if not bits.is_empty() else "-", 22, MUTED, "regular", 0, w, HORIZONTAL_ALIGNMENT_RIGHT))
+				_:
+					row.add_child(_label(str(int(r.get(c, 0))), 30, TEXT, "bold", 0, w, HORIZONTAL_ALIGNMENT_RIGHT))
+		row.add_child(_label(str(int(r["points"])), 36, accent if i == 0 else TEXT, "title", 0, w_pts - 20, HORIZONTAL_ALIGNMENT_RIGHT))
 		list.add_child(panel)
 	if str(spec.get("rounds_note", "")) != "":
 		body.add_child(_label(str(spec["rounds_note"]), 24, MUTED, "regular"))
+
+
+# ---------- custom graphics (custom_graphic.gd): a stack of blocks ----------
+# Blocks of a full, half or third width: the ones that fit side by side share a row.
+const BLOCK_SHARE := {"half": 0.5, "third": 1.0 / 3.0, "wide": 2.0 / 3.0}
+
+
+static func block_rows(blocks: Array) -> Array:   # -> rows of block numbers
+	var rows := []
+	var used := 1.0
+	for i in blocks.size():
+		var w := float(BLOCK_SHARE.get(str(blocks[i].get("width", "full")), 1.0))
+		if rows.is_empty() or used + w > 1.001:
+			rows.append([])
+			used = 0.0
+		rows[-1].append(i)
+		used += w
+	return rows
+
+
+func _build_custom(body: VBoxContainer) -> void:
+	var blocks: Array = spec.get("blocks", [])
+	block_nodes = {}
+	var full := full_width()
+	for r in block_rows(blocks):
+		var line: Container = body
+		var sided: bool = r.size() > 1 or str(blocks[r[0]].get("width", "full")) != "full"
+		if sided:
+			line = HBoxContainer.new()
+			line.add_theme_constant_override("separation", int(24 * s))
+			body.add_child(line)
+		var used := 0.0
+		for i in r:
+			var b: Dictionary = blocks[i]
+			var share := float(BLOCK_SHARE.get(str(b.get("width", "full")), 1.0))
+			used += share
+			var cell := _custom_cell(b)
+			block_nodes[i] = cell[0]
+			var w := full * share - (24.0 * (1.0 - share) if sided else 0.0)
+			if sided:
+				cell[0].size_flags_horizontal = Control.SIZE_EXPAND_FILL
+				cell[0].size_flags_stretch_ratio = share
+				cell[0].custom_minimum_size.x = 1
+			if cell[0].size_flags_vertical & Control.SIZE_EXPAND:
+				line.size_flags_vertical = Control.SIZE_EXPAND_FILL
+			line.add_child(cell[0])
+			_custom_block(cell[1], b, w, body_height() - 6.0 if blocks.size() == 1 and (overlay.is_empty() or str(overlay.get("place", "full")) == "full") else 0.0)
+		if used < 0.99:   # an unfinished row keeps its blocks at their own width
+			var rest := Control.new()
+			rest.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			rest.size_flags_stretch_ratio = 1.0 - used
+			line.add_child(rest)
+
+
+# What one block is drawn in: [outer, where its content goes]; the one being edited gets an accent outline (preview only).
+func _custom_cell(b: Dictionary) -> Array:
+	var into := VBoxContainer.new()
+	into.add_theme_constant_override("separation", int(18 * s))
+	var tall := str(b["type"]) in ["chart", "map"]
+	if tall:
+		into.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	if not bool(b.get("selected", false)):
+		return [into, into]
+	var frame := PanelContainer.new()
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0, 0, 0, 0)
+	sb.border_color = Color(accent, 0.9)
+	sb.set_border_width_all(int(3 * s))
+	sb.set_corner_radius_all(int(8 * s))
+	sb.set_expand_margin_all(8 * s)   # drawn around the block, which stays exactly where it is
+	frame.add_theme_stylebox_override("panel", sb)
+	if tall:
+		frame.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	frame.add_child(into)
+	return [frame, into]
+
+
+func _custom_block(into: VBoxContainer, b: Dictionary, w: float, h: float) -> void:
+	var parts := GraphicParts.new(self)
+	if str(b.get("heading", "")) != "":
+		into.add_child(_fit(parts.heading(str(b["heading"]), 30)))
+		h = maxf(h - 56.0, 0.0)
+	match str(b["type"]):
+		"result":
+			into.add_child(parts.result(b["classes"], b["columns"], w, h, int(b["rows"]), 3, (b["classes"] as Array).size() > 1))
+		"grid":
+			into.add_child(parts.grid(b["classes"], b["columns"], w, h, (b["classes"] as Array).size() > 1))
+		"h2h":
+			into.add_child(parts.duel(b["duel"], b["columns"], w, h, bool(b.get("by_round", true))))
+		"rounds":
+			into.add_child(parts.rounds(b["data"], b["columns"], w, h, bool(b.get("tiles", true))))
+		"standings":
+			into.add_child(parts.standings(b["rows"], b["columns"], w, h))
+		"driver_rounds":
+			into.add_child(parts.driver_rounds(b["rounds"], w))
+		"driver":
+			into.add_child(parts.tiles(b["tiles"], clampi(int(w / 210.0), 2, 6)))
+			if not (b["grades"] as Array).is_empty():
+				into.add_child(_grades_panel(b["grades"], str(b["grade_class"])))
+		"pace":
+			into.add_child(parts.pace(b["classes"], int(b["rows"]), w))
+		"next":
+			into.add_child(parts.next_race(b["race"], w))
+		"highlights":
+			into.add_child(parts.highlights(b["list"], w))
+		"text":
+			match str(b.get("style", "normal")):
+				"heading":
+					into.add_child(_label(str(b["text"]).to_upper(), 24, MUTED, "bold", 3))
+				"note":
+					into.add_child(_wrap(_label(str(b["text"]), 22, MUTED, "regular")))
+				_:
+					into.add_child(_wrap(_label(str(b["text"]), 30, TEXT, "bold")))
+		"tiles":
+			var row := HBoxContainer.new()
+			row.add_theme_constant_override("separation", int(12 * s))
+			into.add_child(row)
+			for t in b["tiles"]:
+				var tp := _panel(PANEL, Color(0, 0, 0, 0))
+				tp.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+				var tb := VBoxContainer.new()
+				tb.add_theme_constant_override("separation", 0)
+				tp.add_child(tb)
+				tb.add_child(_fit(_label(str(t["value"]), 44, accent, "title")))
+				tb.add_child(_fit(_label(str(t["label"]), 19, MUTED, "regular")))
+				if str(t["line"]) != "":
+					tb.add_child(_fit(_label(str(t["line"]), 19, TEXT, "bold")))
+				row.add_child(tp)
+		"table":
+			_custom_table(into, b, w)
+		"podium":
+			var label := str(b.get("label", "")).to_upper()
+			if label != "":
+				into.add_child(_label(label, 24, MUTED, "bold", 3))
+			var row := HBoxContainer.new()
+			row.add_theme_constant_override("separation", int(12 * s))
+			row.alignment = BoxContainer.ALIGNMENT_CENTER
+			into.add_child(row)
+			var places: Array = b["places"]
+			for k in [1, 0, 2]:   # 2nd, 1st, 3rd: the winner in the middle, standing tallest
+				if k >= places.size():
+					continue
+				var col := PODIUM[k] as Color
+				var pp := _panel(Color(col, 0.18), col)
+				pp.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+				pp.size_flags_vertical = Control.SIZE_SHRINK_END
+				var pb := VBoxContainer.new()
+				pb.alignment = BoxContainer.ALIGNMENT_END
+				pb.custom_minimum_size = Vector2(0, [200, 160, 130][k] * s)
+				pb.add_theme_constant_override("separation", 0)
+				pp.add_child(pb)
+				pb.add_child(_label(["1ST", "2ND", "3RD"][k], 22, col, "bold", 2, 0.0, HORIZONTAL_ALIGNMENT_CENTER))
+				pb.add_child(_fit(_label(str(places[k]["name"]), 30, TEXT, "bold", 0, 0.0, HORIZONTAL_ALIGNMENT_CENTER)))
+				pb.add_child(_label(str(places[k]["value"]), 40, col, "title", 0, 0.0, HORIZONTAL_ALIGNMENT_CENTER))
+				row.add_child(pp)
+		"chart":
+			var cp := _panel(PANEL, Color(0, 0, 0, 0))
+			cp.size_flags_vertical = Control.SIZE_EXPAND_FILL
+			var chart := TimelineChart.new()
+			var colors := [PODIUM[0], PODIUM[1], PODIUM[2], accent, HEAD.lightened(0.25), Color("5aa9e6"), Color("e0709a"), Color("7fd6a8")]
+			var ls := []
+			for i in (b["lines"] as Array).size():
+				var l: Dictionary = b["lines"][i]
+				ls.append({"name": l["name"], "points": l["points"], "color": colors[i % colors.size()]})
+			chart.lines = ls
+			chart.rounds = b["rounds"]
+			chart.font = _font("regular")
+			chart.bold = _font("bold")
+			chart.px = s
+			chart.text_color = TEXT
+			chart.muted = MUTED
+			chart.mark_color = accent
+			chart.custom_minimum_size = Vector2(0, 260 * s)
+			cp.add_child(chart)
+			into.add_child(cp)
+		"map":
+			var mp := _panel(PANEL, Color(0, 0, 0, 0))
+			mp.size_flags_vertical = Control.SIZE_EXPAND_FILL
+			var mv := VBoxContainer.new()
+			mp.add_child(mv)
+			var m := BrandMap.new()
+			m.profile = b["profile"]
+			m.accent = accent
+			m.dark = BG
+			m.scale_px = s
+			m.size_flags_vertical = Control.SIZE_EXPAND_FILL
+			m.custom_minimum_size = Vector2(0, 160 * s)
+			mv.add_child(m)
+			if float(b.get("length", 0.0)) > 0.0:
+				mv.add_child(_label("%s  ·  %.2f km" % [str(b["course"]), float(b["length"])], 24, MUTED, "regular", 0, 0.0, HORIZONTAL_ALIGNMENT_CENTER))
+			into.add_child(mp)
+		"image":
+			var path := str(b.get("path", ""))
+			var img := Image.load_from_file(path) if path != "" and FileAccess.file_exists(path) else null
+			if img == null:
+				into.add_child(_label("Image: choose a file", 22, MUTED, "regular"))
+			else:
+				var tr := TextureRect.new()
+				tr.texture = ImageTexture.create_from_image(img)
+				tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+				tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+				tr.custom_minimum_size = Vector2(0, int(b.get("height", 300)) * s)
+				into.add_child(tr)
+
+
+func _custom_table(body: VBoxContainer, b: Dictionary, full := 0.0) -> void:
+	var heads: Array = b["headers"]
+	var rows: Array = b["rows"]
+	var bar_col := int(b.get("bar_col", -1))
+	if heads.is_empty():
+		return
+	var n := heads.size()
+	# the first column takes the room left; the rest share a fixed width each
+	var all := full_width()
+	var narrow := (full > 0.0 and full < all - 1.0) or all < 700.0   # a half or third of the width: smaller type, short names
+	if full <= 0.0:
+		full = all
+	var w_other := clampf(full * 0.55 / maxf(n - 1, 1), 48.0 if narrow else 70.0, 170.0)
+	var w_bar := 200.0 if not narrow else 150.0
+	var fs := 30 if rows.size() <= 10 and not narrow else 24
+	var h := HBoxContainer.new()
+	h.add_theme_constant_override("separation", int(14 * s))
+	var first := 1 if n > 1 and str(heads[0]).to_lower() in ["pos", "place", "#"] else 0   # the name: after a place column
+	for i in n:
+		if i < first:
+			h.add_child(_label("", 20, MUTED, "bold", 0, 56))
+			continue
+		var l := _label(str(heads[i]).to_upper(), 20, MUTED, "bold", 2, 0.0 if i == first else (w_bar if i == bar_col else w_other),
+			HORIZONTAL_ALIGNMENT_LEFT if i == first else HORIZONTAL_ALIGNMENT_RIGHT)
+		if i == first:
+			l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		h.add_child(l)
+	body.add_child(_head_row(h))
+	var list := VBoxContainer.new()
+	list.add_theme_constant_override("separation", int(8 * s))
+	body.add_child(list)
+	for r in rows:
+		var panel := _panel(PANEL, Color(0, 0, 0, 0))
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", int(14 * s))
+		panel.add_child(row)
+		var cells: Array = r["cells"]
+		for i in n:
+			var txt := str(cells[i]) if i < cells.size() else ""
+			if i < first:
+				row.add_child(_label(txt, fs, MUTED, "title", 0, 56))
+			elif i == first:
+				var who := _fit(_label(GraphicParts.short_name(txt) if narrow else txt, fs + 2, TEXT, "bold"))
+				who.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+				row.add_child(who)
+			elif i == bar_col:
+				var cell := HBoxContainer.new()
+				cell.custom_minimum_size = Vector2(w_bar * s, 0)
+				cell.alignment = BoxContainer.ALIGNMENT_END
+				cell.add_theme_constant_override("separation", int(8 * s))
+				var bar := ColorRect.new()
+				bar.color = accent
+				bar.custom_minimum_size = Vector2(maxf(float(r["bar"]), 0.0) * (w_bar - 90) * s, 12 * s)
+				bar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+				cell.add_child(bar)
+				cell.add_child(_label(txt, fs - 4, TEXT, "bold", 0, 80, HORIZONTAL_ALIGNMENT_RIGHT))
+				row.add_child(cell)
+			else:
+				row.add_child(_label(txt, fs - 4, TEXT if i == n - 1 else MUTED, "bold" if i == n - 1 else "regular", 0, w_other, HORIZONTAL_ALIGNMENT_RIGHT))
+		list.add_child(panel)
+	if str(b.get("note", "")) != "":
+		body.add_child(_wrap(_label(str(b["note"]), 20, MUTED, "regular")))
 
 
 # ---------- ranks ----------
@@ -1061,7 +1614,19 @@ func _build_ranks(body: VBoxContainer) -> void:
 			var l := _label(str(names[i]), 30, TEXT, "regular")
 			l.clip_text = true
 			l.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-			box.add_child(l)
+			var bits := PackedStringArray()
+			for k in spec.get("columns", []):
+				var v := str((t.get("info", [])[i] as Dictionary).get(k, "")) if i < (t.get("info", []) as Array).size() else ""
+				if v != "":
+					bits.append(v)
+			if bits.is_empty():
+				box.add_child(l)
+			else:   # figures picked under Customise, beside the name
+				var line := HBoxContainer.new()
+				l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+				line.add_child(l)
+				line.add_child(_label(" · ".join(bits), 22, MUTED, "regular"))
+				box.add_child(line)
 		if names.size() > max_names:
 			box.add_child(_label("+ %d more" % (names.size() - max_names), 26, MUTED, "regular"))
 		grid.add_child(panel)
@@ -1091,7 +1656,7 @@ func _build_driver(body: VBoxContainer) -> void:
 	stats.add_theme_constant_override("h_separation", int(16 * s))
 	stats.add_theme_constant_override("v_separation", int(16 * s))
 	stats.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	for st in spec.get("stats", []):
+	for st in _picked_stats():
 		var p := _panel(PANEL, Color(0, 0, 0, 0))
 		p.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		var v := VBoxContainer.new()
@@ -1101,14 +1666,37 @@ func _build_driver(body: VBoxContainer) -> void:
 		p.add_child(v)
 		stats.add_child(p)
 	cols.add_child(stats)
-	# grades: five pips each, coloured like the app's driver grades
+	cols.add_child(_grades_panel(spec.get("grades", []), str(spec.get("grade_class", ""))))
+	var notes := PackedStringArray()
+	if not spec.get("strong", []).is_empty():
+		notes.append("Strong at: " + ", ".join(PackedStringArray(spec["strong"])))
+	if not spec.get("weak", []).is_empty():
+		notes.append("Weaker at: " + ", ".join(PackedStringArray(spec["weak"])))
+	if str(spec.get("wet", "")) != "":
+		notes.append("In the wet: " + str(spec["wet"]))
+	for n in notes:
+		var l := _label(n, 28, TEXT, "regular")
+		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		body.add_child(l)
+
+
+# The number tiles: the usual six, or the ones picked under Customise.
+func _picked_stats() -> Array:
+	var pool: Dictionary = spec.get("stat_pool", {})
+	if not spec.has("columns") or pool.is_empty():
+		return spec.get("stats", [])
+	return (spec["columns"] as Array).filter(func(k): return pool.has(k)).map(func(k): return [pool[k]["label"], pool[k]["value"]])
+
+
+# Driver grades: five pips each, coloured like the app's.
+func _grades_panel(grades: Array, cls: String) -> Control:
 	var gp := _panel(PANEL, Color(0, 0, 0, 0))
 	gp.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	var gbox := VBoxContainer.new()
 	gbox.add_theme_constant_override("separation", int(8 * s))
 	gp.add_child(gbox)
-	gbox.add_child(_label("GRADES  %s" % LeagueSettings.label(str(spec.get("grade_class", ""))), 26, HEAD.lightened(0.15), "bold", 2))
-	for g in spec.get("grades", []):
+	gbox.add_child(_label("GRADES  %s" % LeagueSettings.label(cls), 26, HEAD.lightened(0.15), "bold", 2))
+	for g in grades:
 		var row := HBoxContainer.new()
 		var gl := _label(str(g["name"]), 30, TEXT, "regular")
 		gl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -1121,18 +1709,7 @@ func _build_driver(body: VBoxContainer) -> void:
 			pip.color = UiTheme.driver_grade_color(grade) if k < grade else PANEL_2
 			row.add_child(pip)
 		gbox.add_child(row)
-	cols.add_child(gp)
-	var notes := PackedStringArray()
-	if not spec.get("strong", []).is_empty():
-		notes.append("Strong at: " + ", ".join(PackedStringArray(spec["strong"])))
-	if not spec.get("weak", []).is_empty():
-		notes.append("Weaker at: " + ", ".join(PackedStringArray(spec["weak"])))
-	if str(spec.get("wet", "")) != "":
-		notes.append("In the wet: " + str(spec["wet"]))
-	for n in notes:
-		var l := _label(n, 28, TEXT, "regular")
-		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		body.add_child(l)
+	return gp
 
 
 # ---------- track ----------
@@ -1157,6 +1734,7 @@ func _build_track(body: VBoxContainer) -> void:
 		var m := BrandMap.new()
 		m.profile = spec["map"]
 		m.accent = accent
+		m.dark = BG
 		m.scale_px = s
 		m.show_corners = bool(spec.get("corner_numbers", false))
 		m.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -1230,12 +1808,13 @@ func _build_track(body: VBoxContainer) -> void:
 		# colour, bottom half the second in the secondary colour; a key in the heading
 		var gcls: Array = spec.get("grade_classes", [])
 		var split := gcls.size() >= 2
-		var cols := [accent, secondary]
+		var n_split := mini(gcls.size(), 3)   # two or three classes: each pip in halves or thirds
+		var cols := [accent, secondary, third]
 		var head := HBoxContainer.new()
 		head.add_theme_constant_override("separation", int(14 * s))
 		head.add_child(_label("TRACK GRADES" if split else "TRACK GRADES  %s" % LeagueSettings.label(str(spec.get("grade_class", ""))), 22, HEAD.lightened(0.15), "bold", 2))
 		if split:
-			for k in 2:
+			for k in n_split:
 				var key := ColorRect.new()
 				key.color = cols[k]
 				key.custom_minimum_size = Vector2(22, 7) * s
@@ -1253,14 +1832,16 @@ func _build_track(body: VBoxContainer) -> void:
 			row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			row.add_child(_fit(_label(str(g["name"]), 24, TEXT, "regular")))
 			for k in 5:
-				var hatch: Array = g.get("est_by_class", [false, false])
+				var hatch: Array = g.get("est_by_class", [false, false, false])
 				if split:
 					var by: Array = g.get("by_class", [g["grade"], 0])
 					var pip2 := VBoxContainer.new()
 					pip2.add_theme_constant_override("separation", int(2 * s))
 					pip2.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-					for half in 2:
-						pip2.add_child(_pip(Vector2(22, 7) * s, cols[half] if k < int(by[half]) else PANEL_2, k < int(by[half]) and bool(hatch[half])))
+					var ph := 7.0 if n_split == 2 else 4.0
+					for half in n_split:
+						var on := half < by.size() and k < int(by[half])
+						pip2.add_child(_pip(Vector2(22, ph) * s, cols[half] if on else PANEL_2, on and half < hatch.size() and bool(hatch[half])))
 					row.add_child(pip2)
 				else:
 					var pip := _pip(Vector2(22, 14) * s, accent if k < int(g["grade"]) else PANEL_2, k < int(g["grade"]) and bool(hatch[0]))
@@ -1327,6 +1908,7 @@ func _build_track(body: VBoxContainer) -> void:
 # The circuit as on the broadcast slides: a white line with a dark edge, corner numbers in small
 # accent badges and the start/finish line, fitted into the box (north up, as in the profile).
 class BrandMap extends Control:
+	var dark := Color("120d1d")   # the image background (the outer card's BG)
 	var profile := {}
 	var accent := Color.WHITE
 	var scale_px := 1.0
@@ -1376,7 +1958,7 @@ class BrandMap extends Control:
 			draw_circle(pos, r, accent)
 			var txt := str(int(c["n"]))
 			var w := font.get_string_size(txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
-			draw_string(font, pos + Vector2(-w * 0.5, fs * 0.35), txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, Color("120d1d"))
+			draw_string(font, pos + Vector2(-w * 0.5, fs * 0.35), txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, dark)
 		# start / finish: a short chequered bar across the line
 		if poly.size() > 2:
 			var d := (poly[1] - poly[0]).normalized()
@@ -1447,6 +2029,18 @@ func _label(text: String, size_px: float, color: Color, kind: String, spacing :=
 	if width > 0.0:
 		l.custom_minimum_size = Vector2(width * s, 0)
 	return l
+
+
+# A table's header row, inset like the rows under it (a _panel's content margins), so every
+# heading sits over its column.
+func _head_row(h: Control) -> MarginContainer:
+	var m := MarginContainer.new()
+	m.add_theme_constant_override("margin_left", int(22 * s))
+	m.add_theme_constant_override("margin_right", int(22 * s))
+	m.add_theme_constant_override("margin_top", 0)
+	m.add_theme_constant_override("margin_bottom", 0)
+	m.add_child(h)
+	return m
 
 
 func _panel(fill: Color, edge: Color) -> PanelContainer:

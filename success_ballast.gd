@@ -34,7 +34,7 @@ static func table_value(rs: Dictionary, cls: String, pos: int, status: String) -
 	var st := status.to_upper()
 	if st.begins_with("DQ") or st.contains("DISQ"):
 		return null
-	if Elo._retired_status(status):
+	if Elo.retired(status):
 		match str(rs["ballast"]["dnf"]):
 			"none":
 				return null

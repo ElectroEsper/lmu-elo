@@ -16,6 +16,7 @@ const TAB_OF := {"SEASON CALENDAR": "Season", "SERIES": "Season", "TEAMS": "Seas
 	"DRIVER RANKS": "Ranks & grades", "DRIVER GRADES": "Ranks & grades",
 	"GRAPHICS": "Look", "CLASS NAMES": "Look", "TELEMETRY FILE NAMES": "Import"}
 const TAB_ORDER := ["Rules", "Penalties & licence", "Season", "Ranks & grades", "Look", "Import"]
+var _clean := {}   # the form as last filled or saved
 var rules_view := RulesView.new()   # the Rules tab
 var pen_view := PenaltyRulesView.new()   # the Penalties & licence tab
 var rank_rows := VBoxContainer.new()
@@ -35,7 +36,9 @@ var brand_color := ColorPickerButton.new()
 var brand_logo := LineEdit.new()
 var logo_dialog := FileDialog.new()
 var brand_primary := ColorPickerButton.new()
+var image_colors := {}   # brand_background ...: ColorPickerButton
 var brand_secondary := ColorPickerButton.new()
+var brand_third := ColorPickerButton.new()
 var series_color_box := VBoxContainer.new()   # one colour per series
 var title_font := LineEdit.new()
 var font_dialog := FileDialog.new()
@@ -81,7 +84,7 @@ func _ready() -> void:
 		head.add_child(l)
 	ranks.add_child(head)
 	ranks.add_child(rank_rows)
-	var add := _btn("Add rank", func(): _add_rank_row("New rank", 1600.0, Color.WHITE))
+	var add := Ui.btn("Add rank", func(): _add_rank_row("New rank", 1600.0, Color.WHITE))
 	add.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	ranks.add_child(add)
 	var form := GridContainer.new()
@@ -123,7 +126,7 @@ func _ready() -> void:
 		shead.add_child(l)
 	se.add_child(shead)
 	se.add_child(series_rows)
-	var add_series := _btn("Add series", func(): _add_series_row("", ""))
+	var add_series := Ui.btn("Add series", func(): _add_series_row("", ""))
 	add_series.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	se.add_child(add_series)
 
@@ -138,7 +141,7 @@ func _ready() -> void:
 		thead.add_child(l)
 	tc.add_child(thead)
 	tc.add_child(team_rows)
-	var add_team := _btn("Add team", func():
+	var add_team := Ui.btn("Add team", func():
 		var last := {"season": _latest_season_n(), "series": "mc", "cls": "", "name": "", "drivers": []}
 		if team_rows.get_child_count() > 0:
 			var prev := _team_values(team_rows.get_child(team_rows.get_child_count() - 1))
@@ -160,7 +163,7 @@ func _ready() -> void:
 		chead.add_child(l)
 	sc.add_child(chead)
 	sc.add_child(cal_rows)
-	var add_cal := _btn("Add round", func():
+	var add_cal := Ui.btn("Add round", func():
 		var last := {"series": "mc", "season": 1, "round": 1}
 		if cal_rows.get_child_count() > 0:
 			last = _cal_values(cal_rows.get_child(cal_rows.get_child_count() - 1))
@@ -182,40 +185,66 @@ func _ready() -> void:
 	brand_name.custom_minimum_size = Vector2(320, 0)
 	_form_row(g_form, "League name", brand_name, "")
 	brand_color.edit_alpha = false
-	brand_color.custom_minimum_size = Vector2(120, 0)
+	brand_color.custom_minimum_size = Vector2(120, 28)
 	_form_row(g_form, "Accent colour", brand_color, "")
 	brand_primary.edit_alpha = false
-	brand_primary.custom_minimum_size = Vector2(120, 0)
+	brand_primary.custom_minimum_size = Vector2(120, 28)
 	_form_row(g_form, "Main league colour", brand_primary, "The background glow behind every image.")
 	brand_secondary.edit_alpha = false
-	brand_secondary.custom_minimum_size = Vector2(120, 0)
+	brand_secondary.custom_minimum_size = Vector2(120, 28)
 	_form_row(g_form, "Secondary colour", brand_secondary, "The second class on the track card's split grades (the first class uses the series colour).")
+	brand_third.edit_alpha = false
+	brand_third.custom_minimum_size = Vector2(120, 28)
+	_form_row(g_form, "Third colour", brand_third, "The third class on the track card's split grades (a series or one-off with three classes).")
 	_form_row(g_form, "Series colours", series_color_box, "")
+	image_colors["brand_background"] = ColorPickerButton.new()
+	image_colors["brand_background"].edit_alpha = false
+	image_colors["brand_background"].custom_minimum_size = Vector2(120, 28)
+	_form_row(g_form, "Background", image_colors["brand_background"], "The dark colour the main colour fades into, and behind photos.")
+	image_colors["brand_panel"] = ColorPickerButton.new()
+	image_colors["brand_panel"].edit_alpha = false
+	image_colors["brand_panel"].custom_minimum_size = Vector2(120, 28)
+	_form_row(g_form, "Panels", image_colors["brand_panel"], "Tables and boxes on the images.")
+	image_colors["brand_heading"] = ColorPickerButton.new()
+	image_colors["brand_heading"].edit_alpha = false
+	image_colors["brand_heading"].custom_minimum_size = Vector2(120, 28)
+	_form_row(g_form, "Headings", image_colors["brand_heading"], "Section headings and table headers on the images.")
+	image_colors["brand_text"] = ColorPickerButton.new()
+	image_colors["brand_text"].edit_alpha = false
+	image_colors["brand_text"].custom_minimum_size = Vector2(120, 28)
+	_form_row(g_form, "Text", image_colors["brand_text"], "Main text on the images.")
+	image_colors["brand_muted"] = ColorPickerButton.new()
+	image_colors["brand_muted"].edit_alpha = false
+	image_colors["brand_muted"].custom_minimum_size = Vector2(120, 28)
+	_form_row(g_form, "Faded text", image_colors["brand_muted"], "Labels, notes and secondary text on the images.")
+	_form_row(g_form, "", Ui.btn("Image colours back to the defaults", func():
+		for k in image_colors:
+			image_colors[k].color = Color(str(LeagueSettings.DEFAULTS[k]))), "Background, panels, headings and text. The main league colour above is the glow at the top.")
 	var logo_row := HBoxContainer.new()
 	brand_logo.placeholder_text = "no logo"
 	brand_logo.custom_minimum_size = Vector2(320, 0)
 	logo_row.add_child(brand_logo)
-	logo_row.add_child(_btn("Choose...", func(): logo_dialog.popup_centered_ratio(0.6)))
-	logo_row.add_child(_btn("Remove", func(): brand_logo.text = ""))
+	logo_row.add_child(Ui.btn("Choose...", func(): logo_dialog.popup_centered_ratio(0.6)))
+	logo_row.add_child(Ui.btn("Remove", func(): brand_logo.text = ""))
 	_form_row(g_form, "Logo file", logo_row, "")
 	var font_row := HBoxContainer.new()
 	title_font.placeholder_text = "system font"
 	title_font.custom_minimum_size = Vector2(320, 0)
 	font_row.add_child(title_font)
-	font_row.add_child(_btn("Choose...", func(): font_dialog.popup_centered_ratio(0.6)))
-	font_row.add_child(_btn("Remove", func(): title_font.text = ""))
+	font_row.add_child(Ui.btn("Choose...", func(): font_dialog.popup_centered_ratio(0.6)))
+	font_row.add_child(Ui.btn("Remove", func(): title_font.text = ""))
 	_form_row(g_form, "Title font file", font_row, "A font for the big titles (TTF, OTF or WOFF2), e.g. the league's own display font.")
 	font_dialog.file_mode = FileDialog.FILE_MODE_OPEN_FILE
 	font_dialog.access = FileDialog.ACCESS_FILESYSTEM
 	font_dialog.filters = PackedStringArray(["*.ttf, *.otf, *.woff, *.woff2 ; Fonts"])
 	font_dialog.use_native_dialog = true
-	font_dialog.file_selected.connect(func(p: String): title_font.text = p)
+	font_dialog.file_selected.connect(func(p: String): title_font.text = keep_logo(p))
 	add_child(font_dialog)
 	logo_dialog.file_mode = FileDialog.FILE_MODE_OPEN_FILE
 	logo_dialog.access = FileDialog.ACCESS_FILESYSTEM
 	logo_dialog.filters = PackedStringArray(["*.png, *.jpg, *.jpeg, *.webp, *.svg ; Images"])
 	logo_dialog.use_native_dialog = true
-	logo_dialog.file_selected.connect(func(p: String): brand_logo.text = p)
+	logo_dialog.file_selected.connect(func(p: String): brand_logo.text = keep_logo(p))
 	add_child(logo_dialog)
 
 	# class names
@@ -237,15 +266,15 @@ func _ready() -> void:
 		ch.add_child(hl)
 	tn.add_child(ch)
 	tn.add_child(code_rows)
-	var add_code := _btn("Add track code", func(): _add_code_row("", ""))
+	var add_code := Ui.btn("Add track code", func(): _add_code_row("", ""))
 	add_code.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	tn.add_child(add_code)
 	learned_note.theme_type_variation = "Muted"
 	learned_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	tn.add_child(learned_note)
 	var lrow := HBoxContainer.new()
-	lrow.add_child(_btn("Add learned codes to the list", _add_learned))
-	lrow.add_child(_btn("Forget learned codes", func():
+	lrow.add_child(Ui.btn("Add learned codes to the list", _add_learned))
+	lrow.add_child(Ui.btn("Forget learned codes", func():
 		TelemetryNames.forget_learned()
 		_show_learned()))
 	tn.add_child(lrow)
@@ -260,11 +289,11 @@ func _ready() -> void:
 
 	var buttons := HBoxContainer.new()
 	add_child(buttons)   # below the tabs: in view whichever tab is open
-	var save := _btn("Save settings", _save)
+	var save := Ui.btn("Save settings", _save)
 	save.theme_type_variation = "AccentButton"
 	buttons.add_child(save)
-	buttons.add_child(_btn("Undo changes", refresh))
-	buttons.add_child(_btn("Reset to defaults", _reset))
+	buttons.add_child(Ui.btn("Undo changes", refresh))
+	buttons.add_child(Ui.btn("Reset to defaults", _reset))
 
 
 # Fills the form from the saved settings (also used to undo unsaved changes).
@@ -313,6 +342,9 @@ func refresh() -> void:
 	brand_logo.text = str(LeagueSettings.get_value("brand_logo"))
 	brand_primary.color = Color.from_string(str(LeagueSettings.get_value("brand_primary")), Color("512f89"))
 	brand_secondary.color = Color.from_string(str(LeagueSettings.get_value("brand_secondary")), Color.WHITE)
+	brand_third.color = Color.from_string(str(LeagueSettings.get_value("brand_third")), Color("5aa9e6"))
+	for k in image_colors:
+		image_colors[k].color = Color.from_string(str(LeagueSettings.get_value(k)), Color(str(LeagueSettings.DEFAULTS[k])))
 	title_font.text = str(LeagueSettings.get_value("brand_title_font"))
 	for c in team_rows.get_children():
 		team_rows.remove_child(c)
@@ -333,11 +365,11 @@ func refresh() -> void:
 	for code in snames:
 		var srow := HBoxContainer.new()
 		var sl := _label(str(snames[code]))
-		sl.custom_minimum_size = Vector2(120, 0)
+		sl.custom_minimum_size = Vector2(120, 28)
 		srow.add_child(sl)
 		var cp := ColorPickerButton.new()
 		cp.edit_alpha = false
-		cp.custom_minimum_size = Vector2(120, 0)
+		cp.custom_minimum_size = Vector2(120, 28)
 		cp.color = LeagueSettings.series_color(str(code))
 		cp.set_meta("series", str(code))
 		srow.add_child(cp)
@@ -378,6 +410,7 @@ func refresh() -> void:
 		_add_code_row(str(k), str(tcodes[k]))
 	_show_learned()
 	_show_preview()
+	_clean = _collect()
 
 
 # The learned codes become rows of the list (saved with Save settings, editable there).
@@ -421,7 +454,7 @@ func _add_code_row(code: String, course: String) -> void:
 		if str(c) == course:
 			cp.select(cp.item_count - 1)
 	row.add_child(cp)
-	var remove := _btn("Remove", func(): row.queue_free())
+	var remove := Ui.btn("Remove", func(): row.queue_free())
 	remove.theme_type_variation = "SmallButton"
 	row.add_child(remove)
 	code_rows.add_child(row)
@@ -521,7 +554,7 @@ func _add_team_row(t: Dictionary) -> void:
 	series.item_selected.connect(func(_i): refill.call())
 	cls.item_selected.connect(func(_i): refill.call())
 	refill.call()
-	var remove := _btn("Remove", func(): row.queue_free())
+	var remove := Ui.btn("Remove", func(): row.queue_free())
 	remove.theme_type_variation = "SmallButton"
 	row.add_child(remove)
 	team_rows.add_child(row)
@@ -554,7 +587,7 @@ func _add_series_row(code: String, series_name: String) -> void:
 	ne.placeholder_text = "e.g. Enduro"
 	ne.custom_minimum_size = Vector2(220, 0)
 	row.add_child(ne)
-	var remove := _btn("Remove", func(): row.queue_free())
+	var remove := Ui.btn("Remove", func(): row.queue_free())
 	remove.theme_type_variation = "SmallButton"
 	row.add_child(remove)
 	series_rows.add_child(row)
@@ -604,7 +637,7 @@ func _add_cal_row(r: Dictionary) -> void:
 	rain.custom_minimum_size = Vector2(90, 0)
 	rain.tooltip_text = "Mixed weather: chance of rain per weather stage."
 	row.add_child(rain)
-	var remove := _btn("Remove", func(): row.queue_free())
+	var remove := Ui.btn("Remove", func(): row.queue_free())
 	remove.theme_type_variation = "SmallButton"
 	row.add_child(remove)
 	cal_rows.add_child(row)
@@ -630,14 +663,14 @@ func _add_rank_row(rank_name: String, from: float, colour: Color) -> void:
 	min_spin.max_value = 3000
 	min_spin.step = 1
 	min_spin.value = from
-	min_spin.custom_minimum_size = Vector2(120, 0)
+	min_spin.custom_minimum_size = Vector2(120, 28)
 	row.add_child(min_spin)
 	var pick := ColorPickerButton.new()
 	pick.color = colour
 	pick.edit_alpha = false
-	pick.custom_minimum_size = Vector2(80, 0)
+	pick.custom_minimum_size = Vector2(80, 28)
 	row.add_child(pick)
-	var remove := _btn("Remove", func(): row.queue_free())
+	var remove := Ui.btn("Remove", func(): row.queue_free())
 	remove.theme_type_variation = "SmallButton"
 	row.add_child(remove)
 	rank_rows.add_child(row)
@@ -704,6 +737,9 @@ func _collect() -> Dictionary:
 	values["brand_logo"] = brand_logo.text.strip_edges()
 	values["brand_primary"] = "#" + brand_primary.color.to_html(false)
 	values["brand_secondary"] = "#" + brand_secondary.color.to_html(false)
+	values["brand_third"] = "#" + brand_third.color.to_html(false)
+	for k in image_colors:
+		values[k] = "#" + image_colors[k].color.to_html(false)
 	values["brand_title_font"] = title_font.text.strip_edges()
 	var scols := {}
 	for srow in series_color_box.get_children():
@@ -733,6 +769,35 @@ func _collect() -> Dictionary:
 	return values
 
 
+# Something on the form differs from what is saved.
+func has_changes() -> bool:
+	return not _clean.is_empty() and _collect() != _clean
+
+
+# Asks before leaving with unsaved changes; go: where the person wanted to be.
+func ask_before_leaving(go: Callable) -> void:
+	var d := ConfirmationDialog.new()
+	d.title = "Save your settings?"
+	d.dialog_text = "You changed settings and have not saved them yet."
+	d.ok_button_text = "Save"
+	d.get_ok_button().theme_type_variation = "AccentButton"
+	d.cancel_button_text = "Stay here"
+	d.add_button("Don't save", true, "drop")
+	d.confirmed.connect(func():
+		_save()
+		if not has_changes():   # a save that was refused says why: stay
+			go.call())
+	d.custom_action.connect(func(_a):
+		d.hide()
+		refresh()
+		go.call())
+	d.visibility_changed.connect(func():
+		if not d.visible:
+			d.queue_free())
+	add_child(d)
+	d.popup_centered()
+
+
 func _save() -> void:
 	var values := _collect()
 	if values["ranks"].is_empty():
@@ -760,9 +825,14 @@ func _save() -> void:
 
 
 func _reset() -> void:
+	Ui.confirm(self, "Reset every setting?", "Rules, ranks, series, calendar, teams, colours and names all go back to how the app came. Custom graphics, presets and event names are kept.\n\nThere is no undo. A backup (Data & backups) keeps the settings you have now.",
+		"Reset to defaults", _reset_now, true)
+
+
+func _reset_now() -> void:
 	LeagueSettings.reset()
 	refresh()
-	notice.emit("Settings reset to the defaults.")
+	notice.emit("Settings reset to the defaults. Your custom graphics, presets and event names are kept.")
 	saved.emit()
 
 
@@ -836,8 +906,21 @@ func _label(text: String) -> Label:
 	return l
 
 
-func _btn(text: String, action: Callable) -> Button:
-	var b := Button.new()
-	b.text = text
-	b.pressed.connect(action)
-	return b
+# A copy of the logo goes in the data folder (brand/), so moving or deleting the original (a
+# Downloads folder) does not lose it, and backups carry it. Returns the copy's path, or the
+# original when it cannot be copied.
+static func keep_logo(src: String) -> String:
+	if src == "" or not FileAccess.file_exists(src):
+		return src
+	var dir := AppPaths.file("brand")
+	if ProjectSettings.globalize_path(src).begins_with(ProjectSettings.globalize_path(dir)):
+		return src
+	DirAccess.make_dir_recursive_absolute(dir)
+	var dst := dir.path_join(src.get_file())
+	var n := 2   # another file already has that name: keep both
+	while FileAccess.file_exists(dst) and FileAccess.get_md5(dst) != FileAccess.get_md5(src):
+		dst = dir.path_join("%s_%d.%s" % [src.get_file().get_basename(), n, src.get_extension()])
+		n += 1
+	if DirAccess.copy_absolute(src, dst) != OK:
+		return src
+	return dst

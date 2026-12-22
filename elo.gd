@@ -82,6 +82,17 @@ func series_code(file_name: String) -> String:
 	return m.get_string(1).to_lower() if m != null else ""
 
 
+# One-off events (series code "x"): rated like any race, but part of no championship.
+func is_oneoff(file_name: String) -> bool:
+	return series_code(file_name) == LeagueSettings.ONEOFF
+
+
+# A one-off event's name (Settings "event_names", given at import), or "".
+func event_name(file_name: String) -> String:
+	var base := file_name.get_basename().trim_suffix("-r").trim_suffix("_r")
+	return str(LeagueSettings.get_value("event_names").get(base, ""))
+
+
 func series_of(ev: Dictionary) -> String:
 	var m := _series_rx.search(str(ev.get("file", "")))
 	if m == null:
@@ -487,6 +498,35 @@ func build_draft(path: String, grid_fallback := false) -> Dictionary:
 	return draft
 
 
+# A draft read a while ago (a batch is read whole before anything is rated): what depends on the
+# events rated since is looked up again.
+func refresh_draft(draft: Dictionary) -> void:
+	for sess in draft["orders"]:   # names joined to a driver since (the same question is asked once)
+		for cls in draft["orders"][sess]:
+			for n in (draft["orders"][sess][cls] as Array).duplicate():
+				if aliases.has(n):
+					merge_driver(draft, str(n), str(aliases[n]))
+	draft["duplicate_of"] = duplicate_of(draft)
+	draft["duplicate"] = draft["duplicate_of"] != ""
+	draft["replaces_training"] = _training_match(draft) if not draft["duplicate"] else ""
+	draft["new_drivers"] = _find_suspects(draft)
+
+
+# An event as people call it: "Season 6 Enduro R3 quali" (a one-off by its name; a file named
+# another way keeps its file name).
+func event_title(file_name: String, with_session := true) -> String:
+	var m := _league_rx.search(file_name)
+	if m == null:
+		return file_name.get_basename()
+	var sess := ""
+	if with_session:
+		sess = " race" if file_name.get_basename().ends_with("-r") or file_name.get_basename().ends_with("_r") else " quali"
+	if is_oneoff(file_name):
+		var nm := event_name(file_name)
+		return (nm if nm != "" else "Season %s one-off %s" % [m.get_string(1), m.get_string(3)]) + sess
+	return "Season %s %s R%s%s" % [m.get_string(1), LeagueSettings.series_name(m.get_string(2).to_lower()), m.get_string(3), sess]
+
+
 func _apply(draft: Dictionary) -> void:
 	if processed.has(draft["hash"]):
 		return
@@ -562,9 +602,7 @@ func confirm_draft(draft: Dictionary) -> void:
 	saved.erase("new_drivers")
 	saved.erase("path")
 	DirAccess.make_dir_recursive_absolute(AppPaths.file("events"))
-	var f := FileAccess.open(AppPaths.file("events/%s.json" % draft["file"]), FileAccess.WRITE)
-	f.store_string(JSON.stringify(saved))
-	f.close()
+	AppPaths.write_text(AppPaths.file("events/%s.json" % draft["file"]), JSON.stringify(saved))
 	save_ratings()
 
 
@@ -607,9 +645,7 @@ func attach_stats(draft: Dictionary) -> bool:
 			_penalise_saved(saved)
 	if draft.has("event_time"):
 		saved["event_time"] = draft["event_time"]
-	var f := FileAccess.open(path, FileAccess.WRITE)
-	f.store_string(JSON.stringify(saved))
-	f.close()
+	AppPaths.write_text(path, JSON.stringify(saved))
 	for h in history:
 		if h["file"] == original:
 			h["stats"] = _resolved_stats(saved.get("stats", draft["stats"]))
@@ -790,7 +826,7 @@ func rebuild_all() -> Dictionary:
 #           "value" (seconds or places), "reason", "at" (unix time), "kind" (the league's penalty
 #           type name, missing before 1.2.1), "lp" (licence points, see licence.gd)}
 
-static func _retired_status(status: Variant) -> bool:
+static func retired(status: Variant) -> bool:
 	var t := str(status).strip_edges().to_lower()
 	return t.begins_with("dnf") or t == "dq" or t.begins_with("disq")
 
@@ -805,7 +841,7 @@ static func penalised_order(order: Array, stats: Dictionary, pens: Array) -> Dic
 	var skipped := []
 	var st := func(n: String) -> Dictionary: return stats.get(n, {})
 	var classified := func(n: String) -> bool:   # still in the fight for places: finished, not DQ'd
-		return not dsq.has(n) and not _retired_status(st.call(n).get("status", ""))
+		return not dsq.has(n) and not retired(st.call(n).get("status", ""))
 	for p in pens:
 		var n := str(p["driver"])
 		if n not in out:
@@ -885,9 +921,7 @@ func set_race_penalties(file: String, pens: Array) -> String:
 		d["stats_original"] = d.get("stats", {}).duplicate(true)
 	d["penalties"] = pens
 	var problems := _penalise_saved(d)
-	var f := FileAccess.open(path, FileAccess.WRITE)
-	f.store_string(JSON.stringify(d))
-	f.close()
+	AppPaths.write_text(path, JSON.stringify(d))
 	var ledger := penalty_ledger()
 	if pens.is_empty():
 		ledger.erase(file)
@@ -908,9 +942,7 @@ func set_penalty_kind(file: String, id: String, kind: String, points: int) -> vo
 			if str(p["id"]) == id:
 				p["kind"] = kind
 				p["lp"] = points
-		var f := FileAccess.open(path, FileAccess.WRITE)
-		f.store_string(JSON.stringify(d))
-		f.close()
+		AppPaths.write_text(path, JSON.stringify(d))
 	var ledger := penalty_ledger()
 	if ledger.has(file):
 		for p in ledger[file].get("penalties", []):
@@ -943,10 +975,7 @@ func _save_penalty_ledger(ledger: Dictionary) -> void:
 	var text := JSON.stringify({"app": "Grid Ledger", "kind": "penalties", "saved": Time.get_datetime_string_from_system(), "races": ledger}, "\t")
 	for path in [AppPaths.file(PENALTY_FILE), AppPaths.backups().path_join(PENALTY_FILE)]:
 		DirAccess.make_dir_recursive_absolute(path.get_base_dir())
-		var f := FileAccess.open(path, FileAccess.WRITE)
-		if f != null:
-			f.store_string(text)
-			f.close()
+		AppPaths.write_text(path, text)
 
 
 # Penalties already in event files (applied before the ledger existed) are added to it once.
@@ -999,12 +1028,7 @@ func _ledger_penalties_onto(draft: Dictionary) -> void:
 
 # Writes the ledger to `path` (Penalties screen: Export penalties).
 func export_penalties(path: String) -> Error:
-	var f := FileAccess.open(path, FileAccess.WRITE)
-	if f == null:
-		return FileAccess.get_open_error()
-	f.store_string(JSON.stringify({"app": "Grid Ledger", "kind": "penalties", "saved": Time.get_datetime_string_from_system(), "races": penalty_ledger()}, "\t"))
-	f.close()
-	return OK
+	return AppPaths.write_text(path, JSON.stringify({"app": "Grid Ledger", "kind": "penalties", "saved": Time.get_datetime_string_from_system(), "races": penalty_ledger()}, "\t"))
 
 
 # Reads a penalties file and applies it: races in the file replace their penalties here, races
@@ -1033,9 +1057,7 @@ func import_penalties(path: String) -> Dictionary:
 			ev["stats_original"] = ev.get("stats", {}).duplicate(true)
 		ev["penalties"] = e.get("penalties", [])
 		_penalise_saved(ev)
-		var f := FileAccess.open(epath, FileAccess.WRITE)
-		f.store_string(JSON.stringify(ev))
-		f.close()
+		AppPaths.write_text(epath, JSON.stringify(ev))
 		applied += 1
 	_save_penalty_ledger(ledger)
 	if applied > 0:
@@ -1347,12 +1369,7 @@ func _sheet_xml(sheet: Dictionary) -> String:
 # of saving cannot leave a half-written elo.json behind.
 func save_ratings() -> void:
 	revision += 1
-	var tmp := SAVE_PATH + ".tmp"
-	var f := FileAccess.open(tmp, FileAccess.WRITE)
-	if f == null:
-		push_error("Could not save ratings (error %d)" % FileAccess.get_open_error())
-		return
-	f.store_string(JSON.stringify({
+	var err := AppPaths.write_text(SAVE_PATH, JSON.stringify({
 		"ratings": ratings,
 		"processed": processed,
 		"sessions_seen": sessions_seen,
@@ -1360,11 +1377,8 @@ func save_ratings() -> void:
 		"history": history,
 		"model": RATING_MODEL,
 	}))
-	f.close()
-	if DirAccess.rename_absolute(tmp, SAVE_PATH) != OK:
-		# some systems refuse to rename over an existing file: remove it, then rename
-		DirAccess.remove_absolute(SAVE_PATH)
-		DirAccess.rename_absolute(tmp, SAVE_PATH)
+	if err != OK:
+		push_error("Could not save ratings (error %d)" % err)
 
 
 # If elo.json cannot be read, it is kept aside as elo.unreadable-<time>.json (never overwritten
@@ -1492,7 +1506,10 @@ func import_training(path: String) -> String:
 	if parsed.has("error"):
 		return "unreadable"
 	if parsed["Race"].is_empty() and parsed["Qualify"].is_empty():
-		return "practice only" if parsed.get("practice", false) else "no data"
+		if parsed.get("practice", false):
+			note_practice_track(path)   # the track becomes known; the laps are not used
+			return "practice only"
+		return "no data"
 	var track := _read_track(path)
 	var ids := session_ids(parsed, str(track.get("TrackCourse", "")))
 	if duplicate_of({"hash": file_hash, "ids": ids}) != "":
@@ -1511,11 +1528,43 @@ func import_training(path: String) -> String:
 	var saved := draft.duplicate(true)
 	saved.erase("path")
 	DirAccess.make_dir_recursive_absolute(AppPaths.file("events"))
-	var f := FileAccess.open(AppPaths.file("events/%s.json" % draft["file"]), FileAccess.WRITE)
-	f.store_string(JSON.stringify(saved))
-	f.close()
+	AppPaths.write_text(AppPaths.file("events/%s.json" % draft["file"]), JSON.stringify(saved))
 	save_ratings()
 	return "added"
+
+
+# ---------- Tracks known from practice files ----------
+# A practice-only result file is never rated and its laps are not used, but its track is noted, so
+# the track exists in the app (track lists, telemetry import, the calendar) before any race or
+# qualifying has been run there. practice_tracks.json: {course: {"venue", "length", "date", "file"}}.
+const PRACTICE_TRACKS := "practice_tracks.json"
+
+
+func practice_tracks() -> Dictionary:
+	var path := AppPaths.file(PRACTICE_TRACKS)
+	if not FileAccess.file_exists(path):
+		return {}
+	var d = JSON.parse_string(FileAccess.get_file_as_string(path))
+	return d if d is Dictionary else {}
+
+
+# Notes the track of a practice file; returns its name ("" when the file names none).
+func note_practice_track(path: String) -> String:
+	var t := _read_track(path)
+	var course := str(t.get("TrackCourse", "")).strip_edges()
+	if course == "":
+		return ""
+	var all := practice_tracks()
+	var f := path.get_file()
+	var when := _xml_time(path)   # as the track lists: "2025_07_24"
+	if when < 0:
+		when = int(Time.get_unix_time_from_system())
+	var dd := Time.get_datetime_dict_from_unix_time(when)
+	var date := "%04d_%02d_%02d" % [int(dd["year"]), int(dd["month"]), int(dd["day"])]
+	if not all.has(course) or str(all[course].get("date", "")) < date:
+		all[course] = {"venue": str(t.get("TrackVenue", "")), "length": float(t.get("TrackLength", 0.0)), "date": date, "file": f}
+		AppPaths.write_text(AppPaths.file(PRACTICE_TRACKS), JSON.stringify(all, "\t"))
+	return course
 
 
 # ---------- Same event, different file ----------
@@ -1609,10 +1658,7 @@ func _backfill_sessions() -> void:
 			continue
 		if not ev.has("ids"):
 			ev["ids"] = _ids_from_archive(str(ev["file"]))
-			var w := FileAccess.open(path, FileAccess.WRITE)
-			if w != null:
-				w.store_string(JSON.stringify(ev))
-				w.close()
+			AppPaths.write_text(path, JSON.stringify(ev))
 		if ev.get("kind", "league") == "training":
 			training.append(ev)
 		else:
@@ -1648,6 +1694,16 @@ func is_league_name(file_name: String) -> bool:
 # "s6-sc3-r.xml" for a race file, "s6-sc3.xml" for a qualifying-only file
 func league_name(season: int, code: String, round: int, race: bool) -> String:
 	return "s%d-%s%d%s.xml" % [season, code.to_lower(), round, "-r" if race else ""]
+
+
+# The next free round number of a series in a season (one-offs: their running number).
+func next_round(season: int, code: String) -> int:
+	var top := 0
+	for h in history:
+		var m := _league_rx.search(str(h["file"]))
+		if m != null and int(m.get_string(1)) == season and m.get_string(2).to_lower() == code:
+			top = maxi(top, int(m.get_string(3)))
+	return top + 1
 
 
 # True if a saved event (or its archived XML) already uses this file name.
@@ -1691,8 +1747,52 @@ func suggest_league_name(draft: Dictionary) -> Dictionary:
 	var default_code: String = str(codes.keys()[0]) if not codes.is_empty() else "sc"
 	if latest.is_empty():
 		return {"season": maxi(first_season - 1, 1), "code": default_code, "round": 1}
-	var key := "%d|%s" % [latest["season"], latest["code"]]
-	return {"season": latest["season"], "code": latest["code"], "round": int(rounds.get(key, 0)) + 1}
+	return _likely_round(draft, latest, rounds, course)
+
+
+# The next event of a season, by what fits best: the calendar has this track as a series' next
+# round, the classes are the ones that series races, the series still has rounds to run; else the
+# series raced last. A season whose series are all complete: round 1 of the next one.
+func _likely_round(draft: Dictionary, latest: Dictionary, rounds: Dictionary, course: String) -> Dictionary:
+	var season := int(latest["season"])
+	var classes := {}
+	for sess in draft.get("orders", {}):
+		for cls in draft["orders"][sess]:
+			classes[str(cls)] = true
+	var best := {}
+	var top := -INF
+	var all_done := true
+	for k in rounds:
+		var code := str(k).get_slice("|", 1)
+		if int(str(k).get_slice("|", 0)) != season or code == LeagueSettings.ONEOFF:
+			continue
+		var next := int(rounds[k]) + 1
+		var score := 1.0 if code == str(latest["code"]) else 0.0
+		var total := LeagueSettings.season_rounds(code, season)
+		if next <= total:
+			all_done = false
+		else:
+			score -= 5.0
+		for c in LeagueSettings.calendar_for(code, season):
+			if int(c["round"]) == next and str(c["course"]) == course and course != "":
+				score += 4.0
+		var usual := {}   # classes of this series' latest event
+		for h in history:
+			var m := _league_rx.search(str(h["file"]))
+			if m != null and int(m.get_string(1)) == season and m.get_string(2).to_lower() == code:
+				usual = {}
+				for c in h["changes"]:
+					usual[str(c["cls"])] = true
+		for c in classes:
+			score += 2.0 if usual.has(c) else -2.0
+		if score > top:
+			top = score
+			best = {"season": season, "code": code, "round": next}
+	if best.is_empty():   # only one-offs so far
+		return {"season": season, "code": latest["code"], "round": int(rounds.get("%d|%s" % [season, latest["code"]], 0)) + 1}
+	if all_done:
+		return {"season": season + 1, "code": best["code"], "round": 1}
+	return best
 
 
 # Gives a draft its league name before it is confirmed. The event keeps its real date (taken

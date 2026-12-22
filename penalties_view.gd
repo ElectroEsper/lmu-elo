@@ -39,14 +39,14 @@ func _ready() -> void:
 	add_theme_constant_override("separation", 12)
 	var bar := HFlowContainer.new()
 	bar.add_theme_constant_override("h_separation", 12)
-	bar.add_child(_muted("Race"))
+	bar.add_child(Ui.muted("Race"))
 	event_pick.custom_minimum_size = Vector2(420, 0)
 	event_pick.clip_text = true
 	event_pick.item_selected.connect(func(_i):
 		_fill_classes()
 		_show())
 	bar.add_child(event_pick)
-	bar.add_child(_muted("Class"))
+	bar.add_child(Ui.muted("Class"))
 	class_pick.custom_minimum_size = Vector2(140, 0)
 	class_pick.item_selected.connect(func(_i): _show())
 	bar.add_child(class_pick)
@@ -65,6 +65,7 @@ func _ready() -> void:
 	var titles := ["Pos", "Driver", "Laps", "Time / gap", "Status", "Penalties", "Licence"]
 	for i in titles.size():
 		table.set_column_title(i, titles[i])
+		table.set_column_title_alignment(i, HORIZONTAL_ALIGNMENT_LEFT)
 		table.set_column_expand(i, i == 1 or i == 5)
 		if i in [0, 2, 3, 4, 6]:
 			table.set_column_custom_minimum_width(i, [50, 0, 60, 110, 110, 0, 80][i])
@@ -94,13 +95,13 @@ func _ready() -> void:
 	cols.add_child(form)
 	var h := Label.new()
 	h.text = "ADD A PENALTY"
-	h.theme_type_variation = "HeaderSmall"
+	h.theme_type_variation = "SectionLabel"
 	form.add_child(h)
-	form.add_child(_muted("Driver"))
+	form.add_child(Ui.muted("Driver"))
 	driver_pick.clip_text = true
 	driver_pick.item_selected.connect(func(_i): _update_preview())
 	form.add_child(driver_pick)
-	form.add_child(_muted("Penalty type"))
+	form.add_child(Ui.muted("Penalty type"))
 	type_pick.clip_text = true
 	type_pick.item_selected.connect(func(_i): _type_picked())
 	form.add_child(type_pick)
@@ -126,9 +127,9 @@ func _ready() -> void:
 	lp_spin.custom_minimum_size = Vector2(170, 0)
 	lp_spin.value_changed.connect(func(_v): _update_preview())
 	lp_row.add_child(lp_spin)
-	lp_row.add_child(_muted("this case only"))
+	lp_row.add_child(Ui.muted("this case only"))
 	form.add_child(lp_row)
-	form.add_child(_muted("Reason (optional)"))
+	form.add_child(Ui.muted("Reason (optional)"))
 	reason_edit.placeholder_text = "e.g. avoidable contact, T1 lap 3"
 	form.add_child(reason_edit)
 	preview.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -141,14 +142,14 @@ func _ready() -> void:
 	apply_btn.theme_type_variation = "AccentButton"
 	apply_btn.pressed.connect(_apply)
 	form.add_child(apply_btn)
-	var note := _muted("Applying or undoing recomputes every rating, rank and the standings. The result as imported is kept, so any penalty can be undone. Lap data (pace, fuel, tyres) is not changed.")
+	var note := Ui.muted("Applying or undoing recomputes every rating, rank and the standings. The result as imported is kept, so any penalty can be undone. Lap data (pace, fuel, tyres) is not changed.")
 	note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	form.add_child(note)
 
 	var ah_row := HBoxContainer.new()
 	var ah := Label.new()
 	ah.text = "APPLIED PENALTIES"
-	ah.theme_type_variation = "HeaderSmall"
+	ah.theme_type_variation = "SectionLabel"
 	ah.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	ah_row.add_child(ah)
 	var export_btn := Button.new()
@@ -182,7 +183,7 @@ func _ready() -> void:
 	mh.text = "PENALTIES FROM BEFORE LICENCE POINTS"
 	mh.theme_type_variation = "SectionLabel"
 	mv.add_child(mh)
-	var mn := _muted("These were applied before penalty types existed. Match each to a type once, to give it that type's licence points (the race result does not change), or leave it at none.")
+	var mn := Ui.muted("These were applied before penalty types existed. Match each to a type once, to give it that type's licence points (the race result does not change), or leave it at none.")
 	mn.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	mv.add_child(mn)
 	var ms := ScrollContainer.new()
@@ -216,7 +217,7 @@ func _ready() -> void:
 	wl.theme_type_variation = "SectionLabel"
 	wl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	wh.add_child(wl)
-	wh.add_child(_muted("Reports > Licence points has everyone"))
+	wh.add_child(Ui.muted("Reports > Licence points has everyone"))
 	wv.add_child(wh)
 	var ws := ScrollContainer.new()
 	ws.custom_minimum_size = Vector2(0, 150)
@@ -251,7 +252,7 @@ func _fill_events() -> void:
 			continue
 		var date := Time.get_date_string_from_unix_time(int(h.get("time", 0))) if int(h.get("time", 0)) > 0 else ""
 		var n_pen := Elo.event_penalties(str(h["file"])).size()
-		event_pick.add_item("%s  %s  %s%s" % [str(h["file"]).get_basename(), str(h.get("course", "")), date,
+		event_pick.add_item("%s  ·  %s  ·  %s%s" % [Elo.event_title(str(h["file"]), false), str(h.get("course", "")), date,
 			("  (%d penalt%s)" % [n_pen, "y" if n_pen == 1 else "ies"]) if n_pen > 0 else ""])
 		event_pick.set_item_metadata(event_pick.item_count - 1, str(h["file"]))
 		if str(h["file"]) == keep:
@@ -362,7 +363,7 @@ func _show() -> void:
 	var lead_t := 0.0
 	var lead_l := 0
 	for n in r["order"]:
-		if not r["dsq"].has(n) and not Elo._retired_status(stats.get(n, {}).get("status", "")):
+		if not r["dsq"].has(n) and not Elo.retired(stats.get(n, {}).get("status", "")):
 			lead_l = int(stats.get(n, {}).get("laps", 0))
 			lead_t = float(stats.get(n, {}).get("time", 0.0)) + float(adj.get(n, 0.0))   # the leader's own penalty counts
 			break
@@ -386,7 +387,7 @@ func _show() -> void:
 		var t := float(s.get("time", 0.0))
 		var my_adj := float(adj.get(n, 0.0))
 		var gap := ""
-		if r["dsq"].has(n) or Elo._retired_status(s.get("status", "")):
+		if r["dsq"].has(n) or Elo.retired(s.get("status", "")):
 			gap = "-"
 		elif int(s.get("laps", 0)) < lead_l:
 			gap = "+%d lap%s" % [lead_l - int(s["laps"]), "" if lead_l - int(s["laps"]) == 1 else "s"]
@@ -530,7 +531,7 @@ func _apply() -> void:
 	var file := _file()
 	var pens := Elo.event_penalties(file)
 	pens.append(p)
-	_save(file, pens, "Applied: %s %s in %s." % [Elo.pretty(p["driver"]), _describe(p), file.get_basename()])
+	_save(file, pens, "Applied: %s %s in %s." % [Elo.pretty(p["driver"]), _describe(p), Elo.event_title(file, false)])
 	reason_edit.text = ""
 
 
@@ -539,7 +540,7 @@ func _undo(file: String, id: String) -> void:
 	var gone := pens.filter(func(x): return str(x["id"]) == id)
 	pens = pens.filter(func(x): return str(x["id"]) != id)
 	var what := ("%s %s" % [Elo.pretty(gone[0]["driver"]), _describe(gone[0])]) if not gone.is_empty() else "penalty"
-	_save(file, pens, "Undone: %s in %s." % [what, file.get_basename()])
+	_save(file, pens, "Undone: %s in %s." % [what, Elo.event_title(file, false)])
 
 
 func _save(file: String, pens: Array, done: String) -> void:
@@ -565,7 +566,7 @@ func _fill_applied() -> void:
 			var row := HBoxContainer.new()
 			row.add_theme_constant_override("separation", 12)
 			var l := Label.new()
-			l.text = "%s  ·  %s  ·  %s %s%s" % [file.get_basename(), LeagueSettings.label(str(p["cls"])), Elo.pretty(str(p["driver"])),
+			l.text = "%s  ·  %s  ·  %s %s%s" % [Elo.event_title(file, false), LeagueSettings.label(str(p["cls"])), Elo.pretty(str(p["driver"])),
 				_describe(p), ("  ·  " + str(p["reason"])) if str(p.get("reason", "")) != "" else ""]
 			l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			l.clip_text = true
@@ -577,7 +578,7 @@ func _fill_applied() -> void:
 			row.add_child(b)
 			applied_box.add_child(row)
 	if not any:
-		applied_box.add_child(_muted("None yet."))
+		applied_box.add_child(Ui.muted("None yet."))
 	_fill_watch()
 	_fill_match()
 
@@ -593,7 +594,7 @@ func _fill_watch() -> void:
 	g.columns = 3
 	g.add_theme_constant_override("h_separation", 14)
 	for h in ["Driver", "Points", "Next"]:
-		var l := _muted(h)
+		var l := Ui.muted(h)
 		l.theme_type_variation = "TableHeader"
 		g.add_child(l)
 	var list := Licence.watch_list()
@@ -619,7 +620,7 @@ func _fill_watch() -> void:
 		g.add_child(nx)
 	watch_box.add_child(g)
 	if list.is_empty():
-		watch_box.add_child(_muted("No driver has licence points."))
+		watch_box.add_child(Ui.muted("No driver has licence points."))
 
 
 func _fill_match() -> void:
@@ -633,7 +634,7 @@ func _fill_match() -> void:
 		var row := HBoxContainer.new()
 		row.add_theme_constant_override("separation", 12)
 		var l := Label.new()
-		l.text = "%s  ·  %s  ·  %s %s%s" % [str(x["file"]).get_basename(), LeagueSettings.label(str(p["cls"])), Elo.pretty(str(p["driver"])),
+		l.text = "%s  ·  %s  ·  %s %s%s" % [Elo.event_title(str(x["file"]), false), LeagueSettings.label(str(p["cls"])), Elo.pretty(str(p["driver"])),
 			_effect_text(str(p["type"]), int(p.get("value", 0))), ("  ·  " + str(p["reason"])) if str(p.get("reason", "")) != "" else ""]
 		l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		l.clip_text = true
@@ -738,10 +739,3 @@ func _load_ledger(path: String) -> void:
 	if shell != null and int(r["applied"]) > 0:
 		shell.data_changed()
 	refresh()
-
-
-func _muted(text: String) -> Label:
-	var l := Label.new()
-	l.text = text
-	l.theme_type_variation = "Muted"
-	return l

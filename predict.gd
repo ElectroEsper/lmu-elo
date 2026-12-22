@@ -155,6 +155,7 @@ var _ballast_fit := {}
 var _ballast_fit_rev := -1
 
 const N_SIMS := 4000
+const SWING_SE := 2.5   # a rain swing is real from this many standard errors (three figures a driver are tested)
 # Settings retuned on the backtest; a settings file saved before takes these defaults once.
 # 1: 1.0.21 (91 races): grid cost, race-day noise, upgrades, penalty size (now measured).
 # 2: 1.0.24: driver-trait x track-trait fit off.
@@ -397,7 +398,7 @@ func dnf_rate(nm: String, cls: String, before := "") -> float:
 				var rr: Array = drivers.get(d, [0, 0])
 				rr[0] += 1
 				n += 1
-				if Reports._retired(str(s.get("status", ""))):
+				if Elo.retired(str(s.get("status", ""))):
 					rr[1] += 1
 					r += 1
 				drivers[d] = rr
@@ -554,7 +555,7 @@ func class_pit_loss(cls: String, before := "") -> float:
 	return xs[xs.size() / 2]
 
 
-func _plan_note(track: Dictionary, plan: Dictionary, minutes: int) -> String:
+func _plan_note(track: Dictionary, plan: Dictionary) -> String:
 	var parts := PackedStringArray()
 	if float(track.get("tank_laps", 0.0)) > 0.0:
 		parts.append("%s lasts about %.0f laps at x%.1f" % [str(track.get("energy_limit", "fuel")).capitalize(),
@@ -647,7 +648,21 @@ func _avg(a: Array) -> float:
 
 # The classes that regularly race in a series (in at least half of its last SERIES_RACES races),
 # fastest first. code "" = the series of the latest race.
+# Fixed speed order for a one-off's classes before it has run (quickest first); others after.
+const CLASS_ORDER := ["Hyper", "LMP2", "LMP2_ELMS", "LMP3", "GTE", "GT3"]
+
+
+static func class_rank(c: String) -> int:
+	var i := CLASS_ORDER.find(c)
+	return i if i >= 0 else CLASS_ORDER.size()
+
+
 func series_classes(code: String) -> Array:
+	if code == LeagueSettings.ONEOFF:   # one-off: the classes set for it (Predict), fastest first
+		var set_cls: Array = (LeagueSettings.get_value("oneoff_classes") as Array).duplicate()
+		if not set_cls.is_empty():
+			set_cls.sort_custom(func(a, b): return class_rank(str(a)) < class_rank(str(b)))
+			return set_cls
 	var seen := {}    # class -> [lap time / quickest class's lap time, per race]
 	var races := 0
 	for i in range(Profiles.days.size() - 1, -1, -1):
@@ -817,6 +832,14 @@ func simulate(inputs: Array, track: Dictionary, mode: int, sims: int, prm: Dicti
 	var win_rain := []
 	win_rain.resize(m)
 	win_rain.fill(0)
+	var pod_rain := []   # as win_rain: podiums and summed places in the runs that saw rain
+	pod_rain.resize(m)
+	pod_rain.fill(0)
+	var epos_rain := []
+	epos_rain.resize(m)
+	epos_rain.fill(0.0)
+	var sq_rain := epos_rain.duplicate()   # summed squared places, for how sure the average is
+	var sq_all := epos_rain.duplicate()
 	var rain_sims := 0
 	var change_total := 0
 	var keep_orders := bool(plan.get("keep_orders", false))   # season scenarios: every run's finishing order
@@ -918,12 +941,18 @@ func simulate(inputs: Array, track: Dictionary, mode: int, sims: int, prm: Dicti
 		for k in m:
 			var who: int = idx[k]
 			epos[who] += k + 1
+			sq_all[who] += (k + 1) * (k + 1)
+			if wet_share > 0.0:
+				epos_rain[who] += k + 1
+				sq_rain[who] += (k + 1) * (k + 1)
 			if k == 0:
 				win[who] += 1
 				if wet_share > 0.0:
 					win_rain[who] += 1
 			if k < 3:
 				pod[who] += 1
+				if wet_share > 0.0:
+					pod_rain[who] += 1
 			if k < 10:
 				t10[who] += 1
 		if s % 500 == 499:
@@ -934,10 +963,30 @@ func simulate(inputs: Array, track: Dictionary, mode: int, sims: int, prm: Dicti
 		out["orders"] = orders
 	if wx == "mixed":
 		# win chances split by whether the run saw rain: the "if it rains" swing
-		out["wx"] = {"rain_share": rain_sims / f, "changes": change_total / f, "win_rain": [], "win_dry": []}
+		out["wx"] = {"rain_share": rain_sims / f, "changes": change_total / f, "win_rain": [], "win_dry": [],
+			"pod_rain": [], "pod_dry": [], "pos_rain": [], "pos_dry": [], "sure": []}
+		var nr := float(maxi(rain_sims, 1))
+		var nd := float(maxi(sims - rain_sims, 1))
 		for i in m:
-			out["wx"]["win_rain"].append(win_rain[i] / float(maxi(rain_sims, 1)))
-			out["wx"]["win_dry"].append((win[i] - win_rain[i]) / float(maxi(sims - rain_sims, 1)))
+			out["wx"]["win_rain"].append(win_rain[i] / nr)
+			out["wx"]["win_dry"].append((win[i] - win_rain[i]) / nd)
+			out["wx"]["pod_rain"].append(pod_rain[i] / nr)
+			out["wx"]["pod_dry"].append((pod[i] - pod_rain[i]) / nd)
+			out["wx"]["pos_rain"].append(epos_rain[i] / nr)
+			out["wx"]["pos_dry"].append((epos[i] - epos_rain[i]) / nd)
+			# which of the three swings are more than the simulation's own luck of the draw
+			var x: Dictionary = out["wx"]
+			var sure := []
+			for what in ["win", "pod"]:
+				var a: float = x[what + "_rain"][i]
+				var b: float = x[what + "_dry"][i]
+				if absf(a - b) > SWING_SE * sqrt(a * (1.0 - a) / nr + b * (1.0 - b) / nd):
+					sure.append(what)
+			var va := maxf(sq_rain[i] / nr - pow(x["pos_rain"][i], 2), 0.0)
+			var vb := maxf((sq_all[i] - sq_rain[i]) / nd - pow(x["pos_dry"][i], 2), 0.0)
+			if absf(x["pos_rain"][i] - x["pos_dry"][i]) > SWING_SE * sqrt(va / nr + vb / nd):
+				sure.append("pos")
+			x["sure"].append(sure)
 	for i in m:
 		out["pole"].append(pole[i] / f)
 		out["front"].append(front[i] / f)
@@ -1059,7 +1108,7 @@ func forecast(names: Array, cls: String, mode: int, course := "", minutes := 0, 
 		if not track.has("pit_loss"):
 			track["pit_loss"] = class_pit_loss(cls)
 		fill_pit_data(track, cls, course)
-		notes.append(_plan_note(track, plan, int(track["minutes"])))
+		notes.append(_plan_note(track, plan))
 		if track.get("pit_estimated", false):
 			notes.append("No %s race at this track yet: fuel / energy and tyre use estimated from the class's other tracks." % LeagueSettings.label(cls))
 	else:
@@ -1097,6 +1146,11 @@ func forecast(names: Array, cls: String, mode: int, course := "", minutes := 0, 
 			"form": d["form"],
 			"win_rain": res["wx"]["win_rain"][i] if res.has("wx") else -1.0,
 			"win_dry": res["wx"]["win_dry"][i] if res.has("wx") else -1.0,
+			"pod_rain": res["wx"]["pod_rain"][i] if res.has("wx") else -1.0,
+			"pod_dry": res["wx"]["pod_dry"][i] if res.has("wx") else -1.0,
+			"pos_rain": res["wx"]["pos_rain"][i] if res.has("wx") else -1.0,
+			"pos_dry": res["wx"]["pos_dry"][i] if res.has("wx") else -1.0,
+			"rain_sure": res["wx"]["sure"][i] if res.has("wx") else [],
 		})
 	rows.sort_custom(func(a, b): return a["exp_pos"] < b["exp_pos"])
 	var ret := expected_dnfs(inputs.map(func(d): return float(d.get("dnf", 0.0))) if float(params.get("dnf", 0.0)) > 0.0 else [])
@@ -1375,7 +1429,10 @@ func save_forecast(res: Dictionary, cls: String, series: String, mode: int, made
 	for r in res["rows"]:
 		rows.append({"name": r["name"], "win": r["win"], "podium": r["podium"], "top10": r["top10"],
 			"exp_pos": r["exp_pos"], "pole": r.get("pole", 0.0), "exp_grid": r.get("exp_grid", 0.0),
-			"grid": r.get("grid", 0), "win_rain": r.get("win_rain", -1.0), "win_dry": r.get("win_dry", -1.0)})
+			"grid": r.get("grid", 0), "win_rain": r.get("win_rain", -1.0), "win_dry": r.get("win_dry", -1.0),
+			"pod_rain": r.get("pod_rain", -1.0), "pod_dry": r.get("pod_dry", -1.0),
+			"pos_rain": r.get("pos_rain", -1.0), "pos_dry": r.get("pos_dry", -1.0),
+			"rain_sure": r.get("rain_sure", [])})
 	var data := {"made_at": t, "class": cls, "series": series, "mode": mode, "dnf": res.get("dnf", {}),
 		"weather": res.get("weather", "dry"), "rain": res.get("rain", 0.0),
 		"course": str(res.get("track", {}).get("course", "")), "rows": rows}

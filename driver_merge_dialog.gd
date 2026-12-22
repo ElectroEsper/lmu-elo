@@ -64,7 +64,7 @@ func open() -> void:
 
 
 func _fill_merge_list() -> void:
-	_clear(merge_list)
+	Ui.clear(merge_list)
 	var keys := Elo.aliases.keys()
 	keys.sort_custom(func(a, b): return str(a).to_lower() < str(b).to_lower())
 	if keys.is_empty():
@@ -77,7 +77,7 @@ func _fill_merge_list() -> void:
 		l.text = "%s  ->  %s" % [a, Elo.aliases[a]]
 		l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		row.add_child(l)
-		row.add_child(_btn("Undo", _undo_merge.bind(str(a))))
+		row.add_child(Ui.btn("Undo", _undo_merge.bind(str(a))))
 		merge_list.add_child(row)
 
 
@@ -105,16 +105,3 @@ func _undo_merge(alias_name: String) -> void:
 	shell.set_status("%s is a separate driver again. Ratings rebuilt from %d events." % [alias_name, int(s["count"])])
 	_fill_merge_list()
 	shell.data_changed()
-
-
-func _clear(container: Node) -> void:
-	for c in container.get_children():
-		container.remove_child(c)
-		c.queue_free()
-
-
-func _btn(text: String, action: Callable) -> Button:
-	var b := Button.new()
-	b.text = text
-	b.pressed.connect(action)
-	return b

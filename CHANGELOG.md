@@ -4,6 +4,217 @@ The version lives in `project.godot` (Project Settings > Application > Config > 
 shows it next to its name in the sidebar and in the window title; an exported .exe takes it as its
 file and product version when those export fields are left empty.
 
+## 1.7.0
+Overlays as a web link
+- Overlays > As a web link: connect a GitHub repository once, and publishing also updates the
+  overlay and control pages online (GitHub Pages). The broadcaster keeps the same two links.
+- Only files that changed are sent, in one commit. A repository that holds other work is refused.
+- The access token stays on this computer: not in the data folder, backups, settings or exports.
+- The control page reloads by itself after publishing, as the overlay page does.
+Fixed
+- Overlay pages on a web host could keep an old copy of the data and reload again and again.
+
+## 1.6.0
+Stream overlays
+- Any custom graphic can be a stream overlay: see-through, 1920 x 1080, with its place on screen,
+  width, text size and how solid its background is. The preview shows where Broadcast Control's
+  tower and battle box sit. New overlays start from a template: Top five, Title rivals, Race result,
+  Race pace, Next race, Season so far.
+- Overlays screen: lists them and publishes a folder for OBS (Documents/Grid Ledger/Overlays) with
+  an overlay page, a control page and the pictures. It can publish again after every import.
+- Control page: show and hide overlays, hide after some seconds, and put any two drivers of a
+  championship head to head, or show a driver's card, without going back to Grid Ledger.
+- Each overlay also has a link of its own, for a separate OBS source.
+- Published: names, results, points, ratings and ranks. Never penalties, licence points or notes.
+- "Stream overlay (see-through)" is a size for every other graphic too.
+
+## 1.5.0
+Import
+- Files are read first and listed: track, date, sessions, cars per class, and what will happen to
+  each (league result, training data, leave out). Nothing is saved until you press Import.
+- League or training is suggested from the file name or from how many of its drivers race in your
+  league. It can differ per file, or be set for all at once.
+- Season, series and round are set on that list. The suggestion looks at the calendar, the classes
+  and the rounds left; qualifying and race of one evening share a round, the next evening is the next.
+- "Show me every league result before it is rated" can be switched off: then only results with a
+  question open.
+- Names: "Is "J. Smith" someone you already have?", asked once per name, with Yes and No.
+- The review shows laps, gap and best lap, and has "Undo my changes".
+- Results and telemetry can be dropped together; the telemetry follows once its tracks are known.
+- A summary at the end: what was rated, new drivers, what was left out and why, a Recompute button
+  only when an older race was imported, and links to the race's graphics, penalties or forecast.
+- Choose files and Choose a folder buttons, and the latest results, on the Import screen.
+Screens
+- Leaving Settings with unsaved changes asks first (they were dropped without a word).
+- Reset to defaults, deleting a rule set and deleting a preset ask first and say what happens.
+- Events have readable names ("Season 6 Enduro R5") in Penalties, Reports and driver pages.
+- Predict says what to do before the first forecast.
+- Lists (Reports, Rules) follow the app's look; colour swatches are taller; Penalties headings line up.
+- Clearer wording when telemetry has no matching track.
+
+## 1.4.0
+New graphics
+- Race result: the whole field per class, with gap, grid and places won or lost, best lap, points.
+- Starting grid: two by two with the gap to pole. Once the race is in, in the order it started.
+- Head to head: two drivers of a championship compared, with every round.
+- Round by round: a season's winners per class; rounds to come are listed from the calendar.
+Choose the data
+- Race result, starting grid, head to head, round by round, race recap (which highlights), driver
+  card and season story (which tiles) and driver ranks now have the list standings had: add, remove,
+  drag to reorder. Race recap: switches for the pole, championship and forecast lines.
+- "Turn into a custom graphic" copies a graphic into the block builder. Works for race result, grid,
+  head to head, round by round, standings, recap, driver card, ranks and season story.
+Custom graphics
+- Blocks side by side: full, two thirds, half or a third of the width; a heading over any block.
+- Click a block in the picture to edit it. Only the block being edited is open; the rest are one line.
+- Championship and race are set once for the whole graphic; a block can still have its own.
+- Drivers can be "Championship leader", 2nd, 3rd or "Winner of the race", and follow the results.
+- New blocks: standings, race result, starting grid, highlights, race pace, head to head, driver
+  numbers and grades, a driver's rounds, a season's rounds, next race.
+- New graphics start blank or from a template: Title fight, Driver spotlight, Race night, Next up.
+- Duplicate. A warning when the blocks are taller than the image.
+- Tables that start with a position show the driver's name as the wide column.
+Fixed
+- Standings: the Team column was always empty.
+
+## 1.3.5
+Event predictions
+- AVG column: each driver's average finish over the simulated races (switch: Customise > Sections).
+- Top 5 per class on every size (three classes on a post: 3 each).
+- With no footer of your own, two lines say what the forecast is based on and how to read it.
+- Mixed weather: the numbers themselves show what rain does. Customise > If it rains: the number in
+  green with ▲ or red with ▼, or a small (±n) beside it. Only swings larger than the simulation's
+  own chance are marked; small ones used to change sign from one run to the next.
+Fixed
+- Custom graphics are saved under their name in a Custom folder (the file name held a colon, which
+  Windows does not allow).
+- An edit made less than a second before switching graphic, leaving the screen or closing the app
+  was lost.
+- Custom graphics kept showing old numbers after ratings or penalties changed without a new race.
+- A logo, title font or photo replaced by another file of the same name now shows.
+- Pictures in image blocks are copied into the data folder, as the logo is.
+- Deleting a custom graphic also deletes its texts and presets.
+- Settings > Reset to defaults keeps custom graphics, presets, the list order and event names.
+- File names of standings with a row count of your own ("_top8" instead of "_top10").
+- A one-off event run before a season starts no longer makes that season the one shown first.
+- Season scenarios: the champion of a finished season shows the winning margin (it was blank).
+- Custom graphic tables sort and rank lap times.
+- The same training race imported twice under two names counts once in track and car figures.
+- Settings and event files are written to a temporary file first, so a crash cannot leave half a file.
+- Unticked boxes are visible (they were dark on dark).
+Faster
+- Changing how the images look no longer recomputes grades, standings and profiles.
+Code
+- The Customise panel (graphic_customise.gd) and the block builder (graphic_builder.gd) are out of
+  graphics_view.gd; shared controls are in ui.gd; unused functions removed.
+
+## 1.3.4
+- Graphics: table headings now sit over their columns. The header rows were not inset like the
+  rows under them (and used other spacing), so headings drifted right of their numbers: standings
+  and team standings, title chances (season and team scenarios), event predictions (WIN /
+  PODIUM) and custom graphic tables.
+
+## 1.3.3
+- League logo and title font: a copy is kept in the data folder (brand/), so moving or deleting the
+  original file (e.g. in Downloads) no longer drops the logo from the images, and backups carry
+  it. A logo or font set before is copied the next time the Graphics screen draws.
+- Graphics: a notice when the logo file is missing or unreadable (it was dropped silently).
+
+## 1.3.2
+- Track card: the corner count is the highest any class's telemetry found at the track (a quicker
+  or slower class can miss a corner: Monza was 9 for GT3, 10 for LMP3 and Hyper).
+- Track card for a one-off event: "Classes taking part" ticks under the series (the same list as
+  the Predict screen's one-off ticks).
+
+## 1.3.1
+- Track card for a one-off event: with no classes ticked on the Predict screen (and no one-off run
+  yet), it now uses the classes with telemetry at that track, fastest first, so the map, lap times,
+  laps and grades show. When the event's classes have no telemetry there, the map and length come
+  from any class that has.
+- Track card race length: 1-minute steps (was 5).
+
+## 1.3.0
+- One-off events: a race that is not part of a series.
+  - Import: a file without a league name can be given "One-off event (no championship)" as its
+    series, and a name ("Le Mans 24h Special"). It is saved as s<season>-x<n>-r.xml; the
+    qualifying file of the same event gets the same number.
+  - It is rated like any race (ratings, profiles, lap data), but scores no championship points
+    and never appears in standings, scenarios or season recaps.
+  - Predict: Series > "One-off event", with a tick per class it runs (fastest first). "All
+    classes" then forecasts every ticked class.
+  - Graphics: the race recap shows the event's name instead of the series and round; the track
+    card has "One-off event" in its series list (with the ticked classes).
+- Three classes: the event predictions, race recap and track card now fit three classes (fewer
+  rows and highlights per class on post sizes; grade pips split in thirds). Settings > Look >
+  Third colour sets the third class's colour on the track grades.
+
+## 1.2.9
+- Graphics: the preview now follows every change straight away, in the custom graphic builder
+  (blocks, name) and in Customise (title, subtitle, footer, sections, columns). Before, it drew
+  the last saved version, so a change only showed after the next one.
+
+## 1.2.8
+- A practice-only result file now makes its track known (as league results or as training data).
+  It is still not rated and its laps are still not used, but the track shows in the track lists,
+  so telemetry can be imported for a track before any race or qualifying has been run there. Kept
+  in practice_tracks.json in the data folder (included in backups).
+
+## 1.2.7
+- Custom graphics: the block last clicked or edited is outlined in the preview (never in saved
+  images).
+- More tags: {season_n} (the season's number), {rounds} (rounds raced), {gap} (the leader's margin
+  over 2nd) and {dropped_note} (the note under the standings).
+- Standings columns: Rating (in the class, now) and Team (this season's team, Settings > Teams).
+
+## 1.2.6
+- Custom graphics, step 4: four more blocks.
+  - Podium: the top three of any report column (highest or lowest), winner in the middle.
+  - Points chart: points after every round for the top drivers of a championship (as the season
+    recap's timeline, dropped rounds included).
+  - Track map: a track's map from its telemetry, with its length.
+  - Image: a photo or logo file, at the height you set.
+- Templates: Export template... saves a custom graphic (blocks, title, subtitle and footer) as a
+  .json file; Import... (beside Arrange list) adds one, for sharing between leagues.
+
+## 1.2.5
+- Custom graphics (step 3): Graphics > "+ New custom graphic" makes your own image from blocks,
+  listed in the Image list with a ★:
+  - Table: any table from Reports (standings, consistency, grid vs finish, ranks, car balance...)
+    for the season picked, with the columns you tick, sorted by any column, a number of rows, and
+    an optional bar on a column.
+  - Tiles: up to four numbers, each the highest (or lowest) value of a report column, with the
+    driver it belongs to.
+  - Text: a bold line, a small heading or a small note.
+  Blocks move up and down or are removed; the title, subtitle and footer come from Customise
+  (tags work there too). Kept in the league settings.
+- Arrange list: drag the Image list into your own order ("Back to groups" restores the groups).
+
+## 1.2.4
+- Graphics > Customise, step 2:
+  - Standings (and team standings) table columns: pick and order them (gap, wins, podiums,
+    dropped, ballast, poles, 2nd and 3rd places, races, retirements, points per race, last 3
+    results). Dropped and ballast still show only when the championship has them. Also the number
+    of rows and the highlight (top 3, leader or none).
+  - Presets: save the current setup of a graphic under a name ("Instagram standings", "Stream
+    standings") and switch between them from the Preset list.
+  - Untouched graphics draw exactly as before.
+
+## 1.2.3
+- Graphics > Customise (custom graphics, step 1): for each kind of graphic, your own title,
+  subtitle and a footer line, with tags filled in from the image ({series}, {class}, {season},
+  {round}, {track}, {leader}, {league}, {date}, {choice}, and {title} / {subtitle} for the automatic
+  texts; click a tag to add it). Sections can be switched off: the Dropped and Ballast columns, the
+  pole strip, the race pace chart and highlights of the season story, the map, grades, drivers to
+  watch and past winners of the track card, and more. Kept per kind of graphic in the league
+  settings, and used by batch saves too. "Back to automatic" undoes it; untouched graphics draw
+  exactly as before.
+
+## 1.2.2
+- Image colours fully customisable: Settings > Look > Graphics has Background, Panels, Headings,
+  Text and Faded text, beside the main, accent and secondary colours. Before, the images kept the
+  league's dark purple in the background fade, panels and labels whatever colours were set. A button
+  puts the image colours back to the defaults; the defaults draw exactly as before.
+
 ## 1.2.1
 - Penalty types: Settings has a new Penalties & licence tab. Name your own penalty types, each with
   a race penalty (a time, places dropped, disqualification, or none) and licence points. "Load a

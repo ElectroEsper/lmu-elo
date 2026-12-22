@@ -53,7 +53,29 @@ const DEFAULTS := {
 	"brand_accent": "#cdfe02",      # league accent (images not tied to one series)
 	"brand_primary": "#512f89",     # main league colour: background glow, panels
 	"brand_secondary": "#ffffff",   # second colour: e.g. the second class on split track grades
+	"brand_third": "#5aa9e6",       # third colour: the third class on split track grades
+	# the images' own colours (Settings > Look > Graphics); the defaults are the league's dark purple
+	"brand_background": "#120d1d",
+	"brand_panel": "#221a36",
+	"brand_heading": "#8c60dc",
+	"brand_text": "#f4f2f8",
+	"brand_muted": "#a39bbd",
 	"brand_logo": "",
+	# Graphics > Customise, per kind of graphic: {"title", "subtitle", "footer" (templates with
+	# {tags}), "hide": [section ids]}; a kind left out is drawn as it always was
+	"graphic_custom": {},
+	# Graphics > Customise > Preset: named setups per kind, {kind: {name: same as graphic_custom}}
+	"graphic_presets": {},
+	# One-off events (series code "x", file "s7-x1-r.xml"): not part of any championship. Their
+	# names ({file base "s7-x1": name}) and the classes the next one runs, fastest first (Predict,
+	# the track card); [] = the classes of the latest one-off.
+	"event_names": {},
+	"oneoff_classes": [],
+	# Event predictions, "If it rains": "colour" (numbers turn green ▲ / red ▼) or "delta" (a small (±n) beside them)
+	"forecast_rain_style": "colour",
+	# custom graphics (custom_graphic.gd) and the Image list's order ([] = grouped as shipped)
+	"custom_graphics": [],
+	"graphic_order": [],
 	"brand_title_font": "",         # optional font file for titles (TTF / OTF / WOFF2)
 	"series_colors": {"mc": "#cdfe02", "sc": "#f4901e"},   # accent of each series' images
 	# rounds in a season, per series (season scenarios: points still to play for)
@@ -116,18 +138,37 @@ static func all() -> Dictionary:
 
 # Replaces the settings with `values` (missing keys keep their defaults) and saves them.
 static func save_all(values: Dictionary) -> Error:
+	var before := all()
 	_data = values.duplicate(true)
-	revision += 1
-	var f := FileAccess.open(_path(), FileAccess.WRITE)
-	if f == null:
-		return FileAccess.get_open_error()
-	f.store_string(JSON.stringify(_data, "\t"))
-	f.close()
-	return OK
+	var after := all()
+	for k in after:   # only the looks of the images changed: nothing computed from results is out of date
+		if not k in LOOK_KEYS and after[k] != before.get(k):
+			revision += 1
+			break
+	return AppPaths.write_text(_path(), JSON.stringify(_data, "\t"))
+
+
+# Changes some settings and saves.
+static func save_keys(changes: Dictionary) -> Error:
+	var values := all()
+	values.merge(changes.duplicate(true), true)
+	return save_all(values)
+
+
+# Settings that only change how images look: saving them does not throw away computed results.
+const LOOK_KEYS := ["graphic_custom", "graphic_presets", "graphic_order", "custom_graphics", "forecast_rain_style",
+	"brand_name", "brand_accent", "brand_primary", "brand_secondary", "brand_third", "brand_background", "brand_panel",
+	"brand_heading", "brand_text", "brand_muted", "brand_logo", "brand_title_font"]
+# Things made in the app rather than settings: "Reset to defaults" keeps them.
+const KEEP_ON_RESET := ["graphic_custom", "graphic_presets", "graphic_order", "custom_graphics", "event_names", "oneoff_classes"]
 
 
 static func reset() -> Error:
-	return save_all(DEFAULTS)
+	var now := all()
+	var out := DEFAULTS.duplicate(true)
+	for k in KEEP_ON_RESET:
+		out[k] = now[k]
+	return save_all(out)
 
 
 static func _ensure() -> void:
@@ -161,10 +202,7 @@ static func _convert_from_model1() -> void:
 		var b := int(_data["rank_buffer"])
 		_data["rank_buffer"] = 30 if b == 15 else int(snappedf(float(b) * MODEL1_TO_2, 5.0))
 	_data["rating_model"] = 2
-	var f := FileAccess.open(_path(), FileAccess.WRITE)
-	if f != null:
-		f.store_string(JSON.stringify(_data, "\t"))
-		f.close()
+	AppPaths.write_text(_path(), JSON.stringify(_data, "\t"))
 
 
 # ---------- Ranks, as the rest of the tool needs them ----------
@@ -212,14 +250,21 @@ static func _escape(s: String) -> String:
 
 
 # The name shown for a series code ("mc" -> "Enduro"); an unknown code in capitals; "" for "".
+const ONEOFF := "x"   # series code of one-off events: no championship
+
+
 static func series_name(code: String) -> String:
 	if code == "":
 		return ""
+	if code.to_lower() == ONEOFF:
+		return "One-off"
 	return str(get_value("series_names").get(code, code.to_upper()))
 
 
 # The code of a series from its shown name ("Enduro" -> "mc"); "" when no series has that name.
 static func series_code(shown_name: String) -> String:
+	if shown_name == "One-off":
+		return ONEOFF
 	var names: Dictionary = get_value("series_names")
 	for c in names:
 		if str(names[c]) == shown_name:

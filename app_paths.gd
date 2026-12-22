@@ -15,9 +15,10 @@ const OLD_GRAPHICS := "LMU_Elo graphics"   # where earlier versions saved images
 const TEST_DIR_NAME := "LMU_Elo_tests"
 const MOVED_NOTE := "MOVED TO DOCUMENTS.txt"   # in the old folder: its data was copied to Documents once
 ## Godot's own folders in the user data folder: never copied, backed up or restored
-const GODOT_DIRS := ["logs", "shader_cache", "objectdb_snapshots", "vulkan"]
+## ("private" is ours: the GitHub token, github_upload.gd)
+const GODOT_DIRS := ["logs", "shader_cache", "objectdb_snapshots", "vulkan", "private"]
 ## Folders that sit next to the data when data and root are the same folder (tests, fallback)
-const SIDE_DIRS := ["Data", "Graphics", "Backups", "Exports", "incoming", "test_tmp", OLD_GRAPHICS]
+const SIDE_DIRS := ["Data", "Graphics", "Overlays", "Backups", "Exports", "incoming", "test_tmp", OLD_GRAPHICS]
 
 static var _root := ""
 static var _data := ""
@@ -47,6 +48,11 @@ static func graphics() -> String:
 	return _sub("Graphics")
 
 
+## The stream overlays published for OBS (overlay_pack.gd).
+static func overlays() -> String:
+	return _sub("Overlays")
+
+
 static func backups() -> String:
 	return _sub("Backups")
 
@@ -65,15 +71,6 @@ static func _sub(name: String) -> String:
 static func in_user_dir() -> bool:
 	_setup()
 	return _data == "user://"
-
-
-## Tests only: use `dir` (an absolute folder) as the Grid Ledger folder, without copying anything.
-## An empty `dir` goes back to choosing as on start.
-static func use_root(dir: String) -> void:
-	_root = dir
-	_data = dir.path_join("Data") if dir != "" else ""
-	if dir != "":
-		DirAccess.make_dir_recursive_absolute(_data)
 
 
 static func _setup() -> void:
@@ -360,3 +357,22 @@ static func _remove_tree(p: String) -> void:
 	for f in DirAccess.get_files_at(p):
 		DirAccess.remove_absolute(p.path_join(f))
 	DirAccess.remove_absolute(p)
+
+
+## Writes a whole text file safely: to a temporary file first, then over the old one, so a crash or
+## a full disk halfway never leaves a cut-off file behind.
+static func write_text(path: String, text: String) -> Error:
+	var tmp := path + ".tmp"
+	var f := FileAccess.open(tmp, FileAccess.WRITE)
+	if f == null:
+		return FileAccess.get_open_error()
+	var ok := f.store_string(text)
+	f.close()
+	if not ok:
+		DirAccess.remove_absolute(tmp)
+		return ERR_FILE_CANT_WRITE
+	if DirAccess.rename_absolute(tmp, path) != OK:
+		# some systems refuse to rename over an existing file: remove it, then rename
+		DirAccess.remove_absolute(path)
+		return DirAccess.rename_absolute(tmp, path)
+	return OK

@@ -42,13 +42,6 @@ static func types() -> Array:
 	return out
 
 
-static func type_named(n: String) -> Dictionary:
-	for t in types():
-		if t["name"] == n:
-			return t
-	return {}
-
-
 static func cfg() -> Dictionary:
 	var c: Dictionary = LeagueSettings.DEFAULTS["licence"].duplicate(true)
 	var saved = LeagueSettings.get_value("licence")
@@ -110,7 +103,7 @@ static func lp(p: Dictionary) -> int:
 #  "items": [{"file", "time", "lp", "kind", "left"}], "pending": [{"action", "name", "from"}],
 #  "log": [{"file", "time", "what", "pts"}]}
 static func state() -> Dictionary:
-	var key := "%d|%d|%d" % [LeagueSettings.revision, Elo.history.size(), Elo.penalty_rev]
+	var key := "%d|%d|%d" % [LeagueSettings.revision, Elo.revision, Elo.penalty_rev]
 	if key == _cache_key:
 		return _cache
 	_cache = compute()
@@ -345,7 +338,6 @@ static func untyped() -> Array:
 # Reports > Licence points: [row] for the table.
 static func report_rows() -> Array:
 	var rows := []
-	var c: Dictionary = state()["config"]
 	for k in state()["drivers"]:
 		var r: Dictionary = state()["drivers"][k]
 		var served := PackedStringArray()

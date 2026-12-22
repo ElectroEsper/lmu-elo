@@ -109,7 +109,7 @@ func _sync_list() -> void:
 func refresh() -> void:
 	event_picker.clear()
 	for i in range(Elo.history.size() - 1, -1, -1):   # newest first
-		event_picker.add_item(Elo.history[i]["file"], i)
+		event_picker.add_item("%s  ·  %s" % [Elo.event_title(str(Elo.history[i]["file"])), Elo.history[i].get("course", "")], i)
 	if event_picker.item_count > 0:
 		event_picker.select(0)
 	_boards = Elo.boards()
@@ -159,17 +159,12 @@ func _on_board_changed(_index: int) -> void:
 	_run()
 
 
-func _clear(container: Node) -> void:
-	for c in container.get_children():
-		container.remove_child(c)
-		c.queue_free()
-
-
 func _message(text: String) -> void:
 	shown = []
-	_clear(out_tabs)
+	Ui.clear(out_tabs)
 	var l := Label.new()
 	l.text = text
+	l.theme_type_variation = "Muted"
 	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	l.custom_minimum_size = Vector2(480, 0)
 	out_tabs.add_child(l)
@@ -209,7 +204,7 @@ func _run() -> void:
 		_message("Nothing to show yet. Confirm a result file, or press Recompute all.")
 		return
 	shown = tables
-	_clear(out_tabs)
+	Ui.clear(out_tabs)
 	for t in tables:
 		out_tabs.add_child(TableView.build(t))
 		out_tabs.set_tab_title(out_tabs.get_tab_count() - 1, LeagueSettings.label(t["title"]))

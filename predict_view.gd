@@ -26,6 +26,7 @@ const PARAM_ROWS := [
 
 var class_pick := OptionButton.new()
 var series_pick := OptionButton.new()   # metadata = series code, "" = any
+var oneoff_box := HFlowContainer.new()  # one-off event: tick the classes it runs (fastest first)
 var grid_pick := OptionButton.new()     # past events to take a grid from; metadata = history index
 var field_box := VBoxContainer.new()    # the other classes in the race: one row (tick + cars) per class
 var pits_check := CheckBox.new()        # routine pit stops expected in this race
@@ -47,6 +48,7 @@ var entries := TextEdit.new()
 var info := Label.new()
 var grid_line := Label.new()
 var tree := Tree.new()
+var empty_box := VBoxContainer.new()   # what to do, before the first forecast
 var out_label := Label.new()
 var assumptions := VBoxContainer.new()
 var spins := {}
@@ -100,6 +102,7 @@ func _ready() -> void:
 	minutes_spin.min_value = 0
 	minutes_spin.max_value = 240
 	minutes_spin.step = 1
+	minutes_spin.suffix = "(0 = usual)"
 	minutes_spin.tooltip_text = "Race length. 0 = the usual length of the chosen series (or of the latest races)."
 	series_pick.tooltip_text = "Which championship the race belongs to. Sets the usual race length, which other classes share the track (traffic), and which drivers 'Recent drivers' and 'Load latest quali' use."
 	lap_spin.min_value = 0
@@ -117,6 +120,9 @@ func _ready() -> void:
 			(c as OptionButton).clip_text = true
 			c.custom_minimum_size = Vector2(120, 0)
 		form.add_child(c)
+	# a one-off event has no past races to take its classes from: tick them
+	oneoff_box.add_theme_constant_override("h_separation", 10)
+	setup.add_child(oneoff_box)
 
 	# weather: not known in advance, so Mixed lets every simulated race roll its own
 	var wx_form := GridContainer.new()
@@ -228,14 +234,15 @@ func _ready() -> void:
 		_fill_field()
 		_fill_plan())
 	series_pick.item_selected.connect(func(_i):
+		_fill_oneoff()
 		_fill_grid_pick()
 		_fill_field()
 		_fill_plan())
-	var from_quali := _btn("Grid from latest quali", _load_latest_quali)
+	var from_quali := Ui.btn("Grid from latest quali", _load_latest_quali)
 	from_quali.tooltip_text = "Fill the entry list with the latest qualifying result, pole first."
-	var recent := _btn("Recent drivers", _fill_recent)
+	var recent := Ui.btn("Recent drivers", _fill_recent)
 	recent.tooltip_text = "Fill the entry list with drivers who raced in this class recently."
-	var go := _btn("Predict", _run)
+	var go := Ui.btn("Predict", _run)
 	go.theme_type_variation = "AccentButton"
 	go.tooltip_text = "Forecast the race (and qualifying, before quali) for the classes in the entry list."
 	save_btn.text = "Save for the record"
@@ -251,7 +258,7 @@ func _ready() -> void:
 			replace_dialog.hide()
 			_write_forecast(false))
 	add_child(replace_dialog)
-	var graphic := _btn("Make the graphic →", func():
+	var graphic := Ui.btn("Make the graphic →", func():
 		if shell != null:
 			shell.show_view("graphics")
 			shell.graphics_view.open_kind("forecast"))
@@ -271,13 +278,13 @@ func _ready() -> void:
 	var model := _card(tune, "CHECK THE MODEL AGAINST PAST RACES")
 	var checks := HFlowContainer.new()
 	model.add_child(checks)
-	var bt := _btn("Backtest", _backtest)
+	var bt := Ui.btn("Backtest", _backtest)
 	bt.tooltip_text = "Replay past races, each forecast only from earlier events, and score the odds."
 	checks.add_child(bt)
-	var fn := _btn("Fit noise", _fit_noise)
+	var fn := Ui.btn("Fit noise", _fit_noise)
 	fn.tooltip_text = "Try a few noise levels and keep the best. Slow."
 	checks.add_child(fn)
-	var tu := _btn("Test upgrades", _test_upgrades)
+	var tu := Ui.btn("Test upgrades", _test_upgrades)
 	tu.tooltip_text = "Test each upgrade and its strength against past races; the ones that help are switched on. Slow."
 	checks.add_child(tu)
 	tune_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -303,7 +310,7 @@ func _ready() -> void:
 		sb.value_changed.connect(_on_param.bind(row[0]))
 		grid.add_child(sb)
 		spins[row[0]] = sb
-	var reset := _btn("Reset assumptions", _reset_params)
+	var reset := Ui.btn("Reset assumptions", _reset_params)
 	reset.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	assumptions.add_child(reset)
 
@@ -322,6 +329,18 @@ func _ready() -> void:
 	# the header tooltips say what each column is
 	_setup_columns(11)
 	right.add_child(tree)
+	tree.visible = false   # until there is a forecast
+	empty_box.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	empty_box.alignment = BoxContainer.ALIGNMENT_CENTER
+	empty_box.add_theme_constant_override("separation", 6)
+	var eh := Ui.label("No forecast yet", "HeaderMedium")
+	eh.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	empty_box.add_child(eh)
+	for t in ["1. Pick the class, series and track on the left.", "2. Fill the entry list: Grid from latest quali, or Recent drivers before qualifying.", "3. Press Predict."]:
+		var l := Ui.muted(t)
+		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		empty_box.add_child(l)
+	right.add_child(empty_box)
 
 	# notes and results of backtests: scrolls when long, so the table keeps its room
 	var out_scroll := ScrollContainer.new()
@@ -391,15 +410,18 @@ func refresh() -> void:
 	var names: Dictionary = LeagueSettings.get_value("series_names")
 	for c in names:
 		codes[str(c)] = true
+	codes.erase(LeagueSettings.ONEOFF)
 	var code_list := codes.keys()
 	code_list.sort()
+	code_list.append(LeagueSettings.ONEOFF)   # always last: "One-off event"
 	for c in code_list:
-		series_pick.add_item(str(names.get(c, str(c).to_upper())))
+		series_pick.add_item("One-off event" if c == LeagueSettings.ONEOFF else str(names.get(c, str(c).to_upper())))
 		series_pick.set_item_metadata(series_pick.item_count - 1, c)
 		if c == keep_series:
 			series_pick.select(series_pick.item_count - 1)
 	for key in spins:
 		spins[key].set_value_no_signal(float(Predict.params[key]))
+	_fill_oneoff()
 	_fill_grid_pick()
 	_fill_field()
 	_fill_plan()
@@ -665,13 +687,6 @@ func _label(text: String) -> Label:
 	return l
 
 
-func _btn(text: String, action: Callable) -> Button:
-	var b := Button.new()
-	b.text = text
-	b.pressed.connect(action)
-	return b
-
-
 func _on_param(value: float, key: String) -> void:
 	Predict.params[key] = value
 	Predict.save_settings()
@@ -889,6 +904,8 @@ func _setup_columns(n: int) -> void:
 
 func _show_all(results: Array, mode: int) -> void:
 	var multi := results.size() > 1
+	tree.visible = true
+	empty_box.visible = false
 	_setup_columns(12 if multi else 11)
 	tree.clear()
 	var root := tree.create_item()
@@ -1058,3 +1075,37 @@ func _fit_noise() -> void:
 	lines.append("Using %.1f%% from now on." % s["best"])
 	tune_label.text = "\n".join(lines)
 	refresh()
+
+
+# One-off event: a tick per class; the ticked ones are its classes for "All classes", the track
+# card and the graphics (Settings "oneoff_classes").
+func _fill_oneoff() -> void:
+	for c in oneoff_box.get_children():
+		oneoff_box.remove_child(c)
+		c.queue_free()
+	oneoff_box.visible = _current_series() == LeagueSettings.ONEOFF
+	if not oneoff_box.visible:
+		return
+	var l := _label("Classes in this event")
+	l.theme_type_variation = "Muted"
+	oneoff_box.add_child(l)
+	var on: Array = LeagueSettings.get_value("oneoff_classes")
+	var all := Profiles.classes().duplicate()
+	all.sort_custom(func(a, b): return Predict.class_rank(str(a)) < Predict.class_rank(str(b)))
+	for c in all:
+		var cb := CheckBox.new()
+		cb.text = LeagueSettings.label(str(c))
+		cb.button_pressed = on.has(c)
+		cb.toggled.connect(func(t):
+			var vals := LeagueSettings.all().duplicate(true)
+			var list: Array = (vals.get("oneoff_classes", []) as Array).duplicate()
+			if t and not list.has(c):
+				list.append(c)
+			elif not t:
+				list.erase(c)
+			vals["oneoff_classes"] = list
+			LeagueSettings.save_all(vals)
+			_fill_grid_pick()
+			_fill_field()
+			_fill_plan())
+		oneoff_box.add_child(cb)

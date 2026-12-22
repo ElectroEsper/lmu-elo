@@ -77,7 +77,10 @@ func rebuild() -> void:
 		if Elo.session_rank(a) != Elo.session_rank(b):
 			return Elo.session_rank(a) < Elo.session_rank(b)
 		return str(a["file"]) < str(b["file"]))
+	var repeats := _repeated_training(drafts)
 	for draft in drafts:
+		if repeats.has(draft["file"]):
+			continue
 		var fp: Dictionary = draft["fp"]
 		if fp.is_empty() or not fp.has("track"):
 			continue
@@ -157,6 +160,26 @@ func rebuild() -> void:
 			if not hist.has(key):
 				hist[key] = []
 			hist[key].append(recs[key])
+
+
+# Training files holding only sessions another file already gave (the same race saved twice under
+# two names, imported before that was checked): their laps must not count twice. Nothing is deleted.
+static func _repeated_training(drafts: Array) -> Dictionary:
+	var seen := {}
+	for d in drafts:
+		if d.get("kind", "league") != "training":
+			for id in d.get("ids", []):
+				seen[id] = true
+	var out := {}
+	for d in drafts:
+		var ids: Array = d.get("ids", [])
+		if d.get("kind", "league") != "training" or ids.is_empty():
+			continue
+		if ids.all(func(id): return seen.has(id)):
+			out[d["file"]] = true
+		for id in ids:
+			seen[id] = true
+	return out
 
 
 # Copy of a race/quali fingerprint with driver names resolved through the alias table.
@@ -459,6 +482,11 @@ func courses() -> Array:
 	var seen := {}
 	for day in days:
 		seen[day["course"]] = day["date"]
+	# tracks known only from practice files (Elo.note_practice_track): listed too, by their date
+	var pt: Dictionary = Elo.practice_tracks()
+	for c in pt:
+		if not seen.has(c):
+			seen[c] = str(pt[c].get("date", ""))
 	var out := seen.keys()
 	out.sort_custom(func(a, b): return seen[a] > seen[b])   # most recent first
 	return out

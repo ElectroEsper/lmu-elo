@@ -67,15 +67,15 @@ func _ready() -> void:
 	list.item_selected.connect(_select)
 	lc.add_child(list)
 	var lb := HFlowContainer.new()
-	lb.add_child(_btn("Duplicate", _duplicate))
-	lb.add_child(_btn("Delete", _delete))
+	lb.add_child(Ui.btn("Duplicate", _duplicate))
+	lb.add_child(Ui.btn("Delete", _delete))
 	lc.add_child(lb)
 	lc.add_child(_note("Each series follows a rule set from a season on. When the rules change, add one from that season (Duplicate, then change \"From season\"): past seasons keep the rules they were raced under. A rule set for \"Every series\" covers series without one of their own."))
 	var pc := _card(left, "NEW RULE SET")
 	for p in LeagueRules.PRESETS:
 		preset_pick.add_item(str(p))
 	pc.add_child(preset_pick)
-	var nb := _btn("Add from this preset", _add_from_preset)
+	var nb := Ui.btn("Add from this preset", _add_from_preset)
 	nb.theme_type_variation = "AccentButton"
 	pc.add_child(nb)
 	pc.add_child(_note("For the series and first season below it in the editor; every value stays editable."))
@@ -94,14 +94,14 @@ func _ready() -> void:
 	var apr := HFlowContainer.new()
 	apr.add_theme_constant_override("h_separation", 10)
 	ap.add_child(apr)
-	apr.add_child(_muted("Series"))
+	apr.add_child(Ui.muted("Series"))
 	series_pick.custom_minimum_size = Vector2(180, 0)
 	apr.add_child(series_pick)
-	apr.add_child(_muted("From season"))
+	apr.add_child(Ui.muted("From season"))
 	from_spin.min_value = 1
 	from_spin.max_value = 99
 	apr.add_child(from_spin)
-	apr.add_child(_muted("Name"))
+	apr.add_child(Ui.muted("Name"))
 	name_edit.custom_minimum_size = Vector2(260, 0)
 	apr.add_child(name_edit)
 	applies_note.theme_type_variation = "Muted"
@@ -125,9 +125,9 @@ func _ready() -> void:
 	var pf := _form(po)
 	points_edit.custom_minimum_size = Vector2(360, 0)
 	_row(pf, "Points for P1, P2, P3...", points_edit, "Class finish. Separated by commas; places after the last number score nothing.")
-	po.add_child(_muted("Different points for a class (optional): class, then its points"))
+	po.add_child(Ui.muted("Different points for a class (optional): class, then its points"))
 	po.add_child(class_points_rows)
-	var acp := _btn("Add a class table", func(): _add_class_points_row("", []))
+	var acp := Ui.btn("Add a class table", func(): _add_class_points_row("", []))
 	acp.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	po.add_child(acp)
 	var pf2 := _form(po)
@@ -174,9 +174,9 @@ func _ready() -> void:
 	tie_list.custom_minimum_size = Vector2(0, 130)
 	tb.add_child(tie_list)
 	var tr := HFlowContainer.new()
-	tr.add_child(_btn("Up", func(): _move_tie(-1)))
-	tr.add_child(_btn("Down", func(): _move_tie(1)))
-	tr.add_child(_btn("Remove", func():
+	tr.add_child(Ui.btn("Up", func(): _move_tie(-1)))
+	tr.add_child(Ui.btn("Down", func(): _move_tie(1)))
+	tr.add_child(Ui.btn("Remove", func():
 		var sel := tie_list.get_selected_items()
 		if not sel.is_empty():
 			tie_list.remove_item(sel[0])))
@@ -184,7 +184,7 @@ func _ready() -> void:
 		tie_add.add_item(str(LeagueRules.TIE_FIELDS[f]))
 		tie_add.set_item_metadata(tie_add.item_count - 1, f)
 	tr.add_child(tie_add)
-	tr.add_child(_btn("Add", func():
+	tr.add_child(Ui.btn("Add", func():
 		var f := str(tie_add.get_item_metadata(tie_add.selected))
 		for i in tie_list.item_count:
 			if str(tie_list.get_item_metadata(i)) == f:
@@ -220,7 +220,7 @@ func _ready() -> void:
 		bh.add_child(hl)
 	bl.add_child(bh)
 	bl.add_child(ballast_rows)
-	var ab := _btn("Add a class", func(): _add_ballast_row("", [], 0, 0))
+	var ab := Ui.btn("Add a class", func(): _add_ballast_row("", [], 0, 0))
 	ab.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	bl.add_child(ab)
 	ballast_note.theme_type_variation = "Muted"
@@ -344,9 +344,12 @@ func _delete() -> void:
 	if sets.size() == 1:
 		notice.emit("Keep at least one rule set.")
 		return
-	sets.remove_at(current)
-	current = -1
-	_fill_list(0)
+	var gone := current
+	Ui.confirm(self, "Delete this rule set?", "\"%s\" goes from the list. The seasons it covered follow the rule set before it, or the one for every series. It takes effect when you save the settings." % str(sets[current]["name"]),
+		"Delete", func():
+			sets.remove_at(gone)
+			current = -1
+			_fill_list(0), true)
 
 
 func _latest_season() -> int:
@@ -485,7 +488,7 @@ func _add_class_points_row(cls: String, table: Array) -> void:
 	t.custom_minimum_size = Vector2(260, 0)
 	t.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	row.add_child(t)
-	row.add_child(_btn("✕", func(): row.queue_free()))
+	row.add_child(Ui.btn("✕", func(): row.queue_free()))
 	class_points_rows.add_child(row)
 
 
@@ -511,7 +514,7 @@ func _add_ballast_row(cls: String, table: Array, mn: int, mx: int) -> void:
 	b.custom_minimum_size = Vector2(90, 0)
 	b.tooltip_text = "0 = no maximum"
 	row.add_child(b)
-	row.add_child(_btn("✕", func(): row.queue_free()))
+	row.add_child(Ui.btn("✕", func(): row.queue_free()))
 	ballast_rows.add_child(row)
 
 
@@ -571,7 +574,7 @@ func _form(parent: Control) -> GridContainer:
 
 
 func _row(form: GridContainer, text: String, field: Control, tip: String) -> void:
-	var l := _muted(text)
+	var l := Ui.muted(text)
 	l.custom_minimum_size = Vector2(210, 0)
 	form.add_child(l)
 	if field is SpinBox or field is OptionButton:
@@ -584,21 +587,7 @@ func _row(form: GridContainer, text: String, field: Control, tip: String) -> voi
 	form.add_child(field)
 
 
-func _muted(text: String) -> Label:
-	var l := Label.new()
-	l.text = text
-	l.theme_type_variation = "Muted"
-	return l
-
-
 func _note(text: String) -> Label:
-	var l := _muted(text)
+	var l := Ui.muted(text)
 	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	return l
-
-
-func _btn(text: String, action: Callable) -> Button:
-	var b := Button.new()
-	b.text = text
-	b.pressed.connect(action)
-	return b

@@ -20,7 +20,7 @@ func _ready() -> void:
 	motec_dialog.ok_button_text = "Import"
 	var motec_layout := VBoxContainer.new()
 	var motec_intro := Label.new()
-	motec_intro.text = "Pick the track and class of each telemetry file. Only tracks and classes seen in your result files are listed, so the profile is matched to the right track for predictions."
+	motec_intro.text = "Check the track and class of each telemetry file. They are read from the file name where possible and remembered for next time. The lists hold the tracks and classes in your results."
 	motec_intro.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	motec_intro.custom_minimum_size = Vector2(560, 0)
 	motec_layout.add_child(motec_intro)
@@ -72,7 +72,7 @@ func start(paths: Array) -> void:
 	motec_courses.sort_custom(by_name)
 	motec_classes.sort_custom(by_name)
 	if motec_courses.is_empty() or motec_classes.is_empty():
-		motec_info.dialog_text = "No track is known yet.\n\nImport at least one result file (.xml) for this track first, then drop the telemetry again. Telemetry can only be attached to tracks and classes seen in your results."
+		motec_info.dialog_text = "Telemetry is attached to a track in your results, and there are none yet.\n\nImport any result file (.xml) from this track first; a practice session is enough. You can also drop the results and the telemetry together."
 		motec_info.popup_centered()
 		shell.set_status("Telemetry not imported: no result files yet.")
 		return
@@ -162,7 +162,7 @@ func _finish_motec() -> void:
 	motec_notes = ""
 	if not refused.is_empty():
 		motec_notes = " Not imported (track not in your results yet): " + ", ".join(refused) + "."
-		motec_info.dialog_text = "Telemetry needs a track that appears in your result files:\n\n%s\n\nImport a result file (.xml) for that track first, then drop the telemetry again." % "\n".join(refused)
+		motec_info.dialog_text = "These are at a track your results do not have yet:\n\n%s\n\nImport any result file (.xml) from that track first; a practice session is enough. Then drop them again." % "\n".join(refused)
 		motec_info.popup_centered()
 	if motec_items.is_empty():
 		shell.set_status("No telemetry imported." + motec_notes)
