@@ -29,6 +29,7 @@ func _ready() -> void:
 	_test_repeated_training()
 	_test_graphic_layout()
 	_test_github()
+	_test_relay()
 	_test_rain_swing()
 	_test_rules()
 	_test_traffic_formula()
@@ -247,6 +248,24 @@ func _test_custom_graphics() -> void:
 	LeagueSettings.save_all(before)
 
 
+# The phone remote's own rules (the relay itself is tested in its real runtime, outside Godot).
+func _test_relay() -> void:
+	_section("Phone remote")
+	check(OverlayRelay.clean_url(" Grid-Ledger-Relay.me.workers.dev/ ") == "https://grid-ledger-relay.me.workers.dev" and OverlayRelay.clean_url("http://x.workers.dev") == "" and OverlayRelay.clean_url("relay") == "" and OverlayRelay.clean_url("https://a.b/\"x") == "https://a.b", "The relay's address can be pasted in any shape")
+	var keep := OverlayRelay.store
+	OverlayRelay.store = "user://private/relay_test.cfg"
+	OverlayRelay.turn_off()
+	check(OverlayRelay.public_part() == null, "Without a relay the pages are told nothing")
+	var key := OverlayRelay.new_key()
+	OverlayRelay.save_connection("https://a.workers.dev", key)
+	var pub: Dictionary = OverlayRelay.public_part()
+	check(OverlayRelay.connection()["key"] == key and pub["url"] == "wss://a.workers.dev" and pub["room"] == OverlayRelay.room(key) and not JSON.stringify(pub).contains(key), "The pages get the room, never the key")
+	check(key.length() == 24 and key != OverlayRelay.new_key(), "Every key is a new one")
+	OverlayRelay.turn_off()
+	OverlayRelay.store = keep
+	check(JSON.parse_string((OverlayRelay.files()["relay/wrangler.jsonc"] as PackedByteArray).get_string_from_utf8()) is Dictionary and JSON.parse_string((OverlayRelay.files()["relay/package.json"] as PackedByteArray).get_string_from_utf8()) is Dictionary, "The relay's settings files are valid")
+
+
 # The GitHub upload's own rules (the requests themselves: checked against a stand-in server).
 func _test_github() -> void:
 	_section("GitHub upload")
@@ -306,6 +325,13 @@ func _test_overlay_data() -> void:
 			ids["%s|%s" % [c["key"], d["id"]]] = d["name"]
 	check(ok, "Every championship's drivers are published in standings order, with a place per round")
 	check(ids.size() == champs.reduce(func(n, c): return n + (c["drivers"] as Array).size(), 0), "Each driver of a championship has an id of their own")
+	# "if it ends like this" starts from these: a season's rounds, less the dropped ones, are its points
+	var sums := champs.all(func(c): return (c["drivers"] as Array).all(func(d):
+		var pts: Array = (d["pts"] as Array).duplicate()
+		pts.sort()
+		var n: int = 0 if pts.size() <= int(c["drop_after"]) or pts.size() <= int(c["drop"]) else int(c["drop"])
+		return pts.size() == (c["rounds"] as Array).size() and pts.slice(n).reduce(func(a, b): return a + b, 0) == d["points"]))
+	check(sums, "The points per round and the dropped rounds add up to every driver's standing")
 	var text := JSON.stringify(champs)
 	var tags := Elo.known_names().filter(func(n): return str(n).contains("#") and text.contains(str(n)))
 	check(tags.is_empty() and not text.contains("penalt") and not text.contains("licence"), "No account tags, penalties or licence points are published", str(tags))

@@ -4,6 +4,42 @@ The version lives in `project.godot` (Project Settings > Application > Config > 
 shows it next to its name in the sidebar and in the window title; an exported .exe takes it as its
 file and product version when those export fields are left empty.
 
+## 1.10.0
+A new control page, for phone and PC
+- What is on stream is always at the top, a box per place on the screen, each with its own Hide.
+- On a phone or in a narrow dock: large buttons, the cards grouped by where they appear, Show within
+  reach of the thumb, and three tabs (Cards, Overlays, Stream view).
+- On a wide screen: cards, form, stream and overlays side by side.
+- If it ends like this: up and down buttons per driver. Two listed drivers swap places in one tap,
+  so an overtake updates the stream once. Picking a driver who is already in the card swaps the rows.
+- A card changed on one control page is followed by the others that had it open.
+- "Hide after" is remembered.
+Fixed
+- A card could flicker for a moment when several were shown quickly after each other.
+
+## 1.9.0
+Phone remote
+- Overlays > Phone remote: the control page can run on a phone or another computer than the one with
+  OBS. It uses a small relay on a free Cloudflare account, installed from the overlay repository.
+- The control link then carries a key. Only somebody with that link can control the overlay; a new
+  key makes the old link useless. The key is never in the published files, settings or backups.
+- Several control pages can be open at once (a phone and an OBS dock) and follow each other.
+- The control page says whether it is connected and whether the overlay is open in OBS.
+- "Hide after" is done by the relay, so it also works when the phone's screen locks.
+- Without the relay everything works as before.
+
+## 1.8.0
+Live cards for the broadcaster
+- The control page has seven more cards to fill in on the spot, beside the rivalry and driver
+  cards: battle of three or four, name tag, standings (top 5, top 10, around a driver), "If it ends
+  like this", last five races, a past race, and free text.
+- If it ends like this: give drivers their running places and the card shows the championship
+  points and order that would follow, with the league's own points table, dropped rounds and
+  countback. Changing a place while the card is on stream updates it at once.
+- Every card has a preview. Other changes to a card on stream wait for "Update on stream".
+- What is filled in stays in the browser, also when the page reloads after a new publish.
+- A card changed on stream changes in place instead of sliding out and in again.
+
 ## 1.7.0
 Overlays as a web link
 - Overlays > As a web link: connect a GitHub repository once, and publishing also updates the

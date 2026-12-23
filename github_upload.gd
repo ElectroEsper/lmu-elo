@@ -122,6 +122,7 @@ static func local_files(dir: String) -> Dictionary:
 	for f in ["data.js", "overlay.html", "control.html"]:
 		if FileAccess.file_exists(dir.path_join(f)):
 			out[f] = FileAccess.get_file_as_bytes(dir.path_join(f))
+	out.merge(OverlayRelay.files())   # the phone remote, for Cloudflare to install from
 	for f in DirAccess.get_files_at(dir.path_join("img")):
 		if f.ends_with(".png"):
 			out["img/" + f] = FileAccess.get_file_as_bytes(dir.path_join("img").path_join(f))
@@ -178,7 +179,7 @@ func upload(repo: String, token: String, dir: String) -> Dictionary:
 		if str(p).begins_with("img/") and str(p).ends_with(".png") and not files.has(p):
 			tree.append({"path": p, "mode": "100644", "type": "blob", "sha": null})
 	if tree.is_empty():
-		return {"error": "", "changed": 0, "pages": info["pages"]}
+		return {"error": "", "changed": 0, "pages": info["pages"], "branch": info["branch"]}
 	r = await _ask(token, HTTPClient.METHOD_POST, base + "/git/trees", {"base_tree": base_tree, "tree": tree})
 	if r[0] != 201:
 		return {"error": _why(r[0], repo)}
@@ -188,4 +189,4 @@ func upload(repo: String, token: String, dir: String) -> Dictionary:
 	r = await _ask(token, HTTPClient.METHOD_PATCH, base + "/git/refs/heads/" + str(info["branch"]), {"sha": str(r[1]["sha"])})
 	if r[0] != 200:
 		return {"error": _why(r[0], repo)}
-	return {"error": "", "changed": tree.size(), "pages": info["pages"]}
+	return {"error": "", "changed": tree.size(), "pages": info["pages"], "branch": info["branch"]}
